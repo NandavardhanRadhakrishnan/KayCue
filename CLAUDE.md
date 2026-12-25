@@ -33,6 +33,7 @@ The Node.js wrapper has its own commands, which run in `packages/node`. The data
 npm install && npm run build    # compiles crates/kaycue-wasm into src/kaycue.wasm; rerun after any Rust change
 npm test                        # unit tests and type checks
 npm run test:db
+npm run example                 # web page with a KQL editor, on SQLite in memory
 ```
 
 ## Architecture
