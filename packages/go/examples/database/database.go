@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NandavardhanRadhakrishnan/KayCue/packages/go"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/ndavrs/KayCue/packages/go"
 	_ "modernc.org/sqlite"
 )
 

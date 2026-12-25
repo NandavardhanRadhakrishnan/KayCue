@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/NandavardhanRadhakrishnan/KayCue/packages/go"
+	"github.com/ndavrs/KayCue/packages/go"
 )
 
 type wireTable struct {

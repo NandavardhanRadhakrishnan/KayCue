@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/NandavardhanRadhakrishnan/KayCue/packages/go"
-	"github.com/NandavardhanRadhakrishnan/KayCue/packages/go/examples/database"
+	"github.com/ndavrs/KayCue/packages/go"
+	"github.com/ndavrs/KayCue/packages/go/examples/database"
 )
 
 func main() {

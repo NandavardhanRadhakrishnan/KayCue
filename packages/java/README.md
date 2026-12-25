@@ -30,7 +30,7 @@ You need Java 17 or later. The package is not published, so build it from this r
 
    ```xml
    <dependency>
-     <groupId>kaycue</groupId>
+     <groupId>io.github.ndavrs</groupId>
      <artifactId>kaycue</artifactId>
      <version>0.1.0</version>
    </dependency>

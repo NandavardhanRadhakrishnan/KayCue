@@ -1,12 +1,12 @@
 // This is a separate module, so that applications that use KayCue do not get these database drivers.
-module github.com/NandavardhanRadhakrishnan/KayCue/packages/go/examples
+module github.com/ndavrs/KayCue/packages/go/examples
 
 go 1.25.0
 
-replace github.com/NandavardhanRadhakrishnan/KayCue/packages/go => ../
+replace github.com/ndavrs/KayCue/packages/go => ../
 
 require (
-	github.com/NandavardhanRadhakrishnan/KayCue/packages/go v0.0.0-00010101000000-000000000000
+	github.com/ndavrs/KayCue/packages/go v0.0.0-00010101000000-000000000000
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.14.0
 	modernc.org/sqlite v1.59.0

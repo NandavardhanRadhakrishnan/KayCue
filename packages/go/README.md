@@ -29,8 +29,8 @@ You need Go 1.25 or later. The package is not published yet, and `go get` alone 
 4. Point your application at the checkout. Run these in your application's directory:
 
    ```bash
-   go mod edit -replace github.com/NandavardhanRadhakrishnan/KayCue/packages/go=/path/to/KayCue/packages/go
-   go get github.com/NandavardhanRadhakrishnan/KayCue/packages/go
+   go mod edit -replace github.com/ndavrs/KayCue/packages/go=/path/to/KayCue/packages/go
+   go get github.com/ndavrs/KayCue/packages/go
    ```
 
 If Go reports `pattern kaycue.wasm: no matching files found`, steps 2 and 3 are missing. Repeat them after each update of the checkout.
@@ -40,7 +40,7 @@ The WebAssembly file becomes part of your program, so your users need no other f
 ## Use
 
 ```go
-import "github.com/NandavardhanRadhakrishnan/KayCue/packages/go"
+import "github.com/ndavrs/KayCue/packages/go"
 
 // Create this once, when the application starts.
 k, err := kaycue.New(map[string]kaycue.Table{

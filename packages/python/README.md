@@ -175,7 +175,7 @@ The driver tests need the addresses of two servers in `KAYCUE_POSTGRES_URL` and 
 
 ## Supported KQL
 
-See the [main README](https://github.com/NandavardhanRadhakrishnan/KayCue#supported-kql). KayCue reports an error for anything else.
+See the [main README](https://github.com/ndavrs/KayCue#supported-kql). KayCue reports an error for anything else.
 
 ## License
 

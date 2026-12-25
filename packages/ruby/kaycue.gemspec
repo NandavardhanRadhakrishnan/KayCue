@@ -7,9 +7,9 @@ Gem::Specification.new do |spec|
   spec.version = KayCue::VERSION
   spec.authors = ["The KayCue authors"]
   spec.summary = "Lets an application's users query its database in Kusto Query Language (KQL)"
-  spec.homepage = "https://github.com/NandavardhanRadhakrishnan/KayCue"
+  spec.homepage = "https://github.com/ndavrs/KayCue"
   spec.license = "Apache-2.0"
-  spec.metadata = { "source_code_uri" => "https://github.com/NandavardhanRadhakrishnan/KayCue/tree/main/packages/ruby" }
+  spec.metadata = { "source_code_uri" => "https://github.com/ndavrs/KayCue/tree/main/packages/ruby" }
 
   # The list is written out, so that the build fails if a file from dist/ is missing.
   spec.files = %w[

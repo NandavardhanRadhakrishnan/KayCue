@@ -1,4 +1,4 @@
-module github.com/NandavardhanRadhakrishnan/KayCue/packages/go
+module github.com/ndavrs/KayCue/packages/go
 
 go 1.25.0
 

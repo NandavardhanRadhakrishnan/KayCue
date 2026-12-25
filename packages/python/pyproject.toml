@@ -20,7 +20,7 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/NandavardhanRadhakrishnan/KayCue"
+Repository = "https://github.com/ndavrs/KayCue"
 
 [dependency-groups]
 dev = ["mypy>=1.13", "pytest>=8"]

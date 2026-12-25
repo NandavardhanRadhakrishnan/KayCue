@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NandavardhanRadhakrishnan/KayCue/packages/go"
+	"github.com/ndavrs/KayCue/packages/go"
 )
 
 var schema = map[string]kaycue.Table{

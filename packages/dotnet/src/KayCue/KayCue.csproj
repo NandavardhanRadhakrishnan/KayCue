@@ -9,7 +9,7 @@
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <RepositoryType>git</RepositoryType>
-    <RepositoryUrl>https://github.com/NandavardhanRadhakrishnan/KayCue.git</RepositoryUrl>
+    <RepositoryUrl>https://github.com/ndavrs/KayCue.git</RepositoryUrl>
     <PackageOutputPath>$(MSBuildThisFileDirectory)../../artifacts</PackageOutputPath>
     <!-- The files that `cargo xtask dist` builds. -->
     <KayCueDist>$(MSBuildThisFileDirectory)../../../../dist/</KayCueDist>

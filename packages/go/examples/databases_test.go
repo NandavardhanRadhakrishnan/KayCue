@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NandavardhanRadhakrishnan/KayCue/packages/go"
-	"github.com/NandavardhanRadhakrishnan/KayCue/packages/go/examples/database"
+	"github.com/ndavrs/KayCue/packages/go"
+	"github.com/ndavrs/KayCue/packages/go/examples/database"
 )
 
 func must[T any](value T, err error) T {
