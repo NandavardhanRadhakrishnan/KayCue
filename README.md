@@ -4,7 +4,9 @@ KayCue lets an application give its users a way to query its database in Kusto Q
 
 KayCue never connects to a database. The application runs the queries that it generates.
 
-The first version is the Rust core in `crates/kaycue-core`. Wrappers for other languages do not exist yet. For an example, the supported column types, and what the application must do, see the documentation at the top of `crates/kaycue-core/src/lib.rs`.
+The first version is the Rust core in `crates/kaycue-core`. `packages/node` contains a sample wrapper for Node.js, and its [README](packages/node/README.md) explains how to use it. Wrappers for other languages do not exist yet.
+
+For a Rust example, the supported column types, and what the application must do, see the documentation at the top of `crates/kaycue-core/src/lib.rs`.
 
 ## Supported KQL
 

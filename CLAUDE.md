@@ -8,7 +8,7 @@ KayCue lets any application, in any language, give its users a way to query its 
 
 ## Status
 
-The core works for Postgres and MySQL. There are no language wrappers yet.
+The core works for Postgres and MySQL. `packages/node` is a sample wrapper for Node.js. It is not published to npm.
 
 ## Commands
 
@@ -27,6 +27,14 @@ The database tests run every query on both servers and compare the rows. They us
 KAYCUE_POSTGRES_URL=postgres://user:pass@127.0.0.1/db KAYCUE_MYSQL_URL=mysql://user:pass@127.0.0.1/db cargo test -p kaycue-db-tests
 ```
 
+The Node.js wrapper has its own commands, which run in `packages/node`. The database tests use the same two variables:
+
+```bash
+npm install && npm run build    # compiles crates/kaycue-wasm into src/kaycue.wasm; rerun after any Rust change
+npm test                        # unit tests and type checks
+npm run test:db
+```
+
 ## Architecture
 
 A query passes through these stages in `crates/kaycue-core/src`: `lexer` → `parser` → `ast` → `binder` → `plan` → `sql`.
@@ -37,6 +45,8 @@ A query passes through these stages in `crates/kaycue-core/src`: `lexer` → `pa
 - `Expr::new` in `plan.rs` counts how often a backend repeats each operand. If a backend starts to repeat an operand more often, update the factor there, because it prevents exponentially large SQL.
 - `assist.rs` serves autocomplete and hover. It uses the scopes that the binder records for each operator, even when the query has errors.
 - `catalog.rs` holds the names and documentation of operators and functions. To add a function, add it there and in `Binder::call`.
+
+The Node.js wrapper calls `crates/kaycue-wasm`, which exchanges JSON with the core through a buffer in WebAssembly memory. Each `KayCue` object owns one WebAssembly instance, which holds its schema. JavaScript drops `undefined` values and ignores misspelled options, either of which could silently remove a row filter. Therefore, `src/index.js` must reject every access rule that it does not fully understand.
 
 To change behavior, add a query to `tests/queries.kql`, which feeds the exact-output, database, and conformance tests, and add its expected rows to `crates/kaycue-db-tests/tests/databases.rs`.
 
