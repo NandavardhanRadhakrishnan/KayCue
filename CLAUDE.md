@@ -13,11 +13,12 @@ The core works for Postgres, MySQL, and SQLite. `packages/node` is a sample wrap
 ## Commands
 
 ```bash
-cargo test                                    # core tests, which need no database
+cargo test                                    # core and protocol tests, which need no database
 cargo test -p kaycue-core --test api hover    # only the tests in api.rs whose name contains "hover"
 UPDATE_GOLDEN=1 cargo test --test golden      # accept new SQL output, then review the diff of golden.txt
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
+cargo xtask dist                              # build kaycue.wasm and the license files into dist/
 (cd tools/kql-conformance && npm ci && npm test)   # compare with Microsoft's KQL analyzer
 ```
 
@@ -30,11 +31,13 @@ KAYCUE_POSTGRES_URL=postgres://user:pass@127.0.0.1/db KAYCUE_MYSQL_URL=mysql://u
 The Node.js wrapper has its own commands, which run in `packages/node`. The database tests use the same two variables:
 
 ```bash
-npm install && npm run build    # compiles crates/kaycue-wasm into src/kaycue.wasm; rerun after any Rust change
-npm test                        # unit tests and type checks
+npm install && npm run build    # runs `cargo xtask dist` and copies the result; rerun after any Rust change
+npm test                        # unit tests, shared cases, and type checks
 npm run test:db
 npm run example                 # web page with a KQL editor, on SQLite in memory
 ```
+
+CI runs on pull requests and on `main`. macOS and ARM run only on `main`, so check them after a merge.
 
 ## Architecture
 
@@ -47,11 +50,13 @@ A query passes through these stages in `crates/kaycue-core/src`: `lexer` → `pa
 - `assist.rs` serves autocomplete and hover. It uses the scopes that the binder records for each operator, even when the query has errors.
 - `catalog.rs` holds the names and documentation of operators and functions. To add a function, add it there and in `Binder::call`.
 
-The Node.js wrapper calls `crates/kaycue-wasm`, which exchanges JSON with the core through a buffer in WebAssembly memory. Each `KayCue` object owns one WebAssembly instance, which holds its schema. JavaScript drops `undefined` values and ignores misspelled options, either of which could silently remove a row filter. Therefore, `src/index.js` must reject every access rule that it does not fully understand.
+Every language uses the same core through one file, `kaycue.wasm`. `crates/kaycue-wasm` builds it, and `crates/kaycue-wasm/PROTOCOL.md` describes the JSON messages and what each wrapper must do. Read it before you change the messages or add a language. A mistake in a wrapper can silently remove a row filter, so both the wrappers and `kaycue-wasm` must reject every access rule that they do not fully understand.
+
+`crates/kaycue-wasm/cases.json` holds test cases that every wrapper runs through its public API. To add one, write the `request`, run `UPDATE_GOLDEN=1 cargo test -p kaycue-wasm`, and review the `response`.
 
 To change behavior, add a query to `tests/queries.kql`, which feeds the exact-output, database, and conformance tests, and add its expected rows to `crates/kaycue-db-tests/tests/databases.rs`.
 
-KayCue is licensed under Apache 2.0. `packages/node/scripts/licenses.js` writes the licenses of the Rust libraries that are compiled into the package, and the build fails if one is not available under MIT. Before you add such a library, check that its license allows this. Tools that are used only for tests do not matter here.
+KayCue is licensed under Apache 2.0. `cargo xtask dist` collects the licenses of the Rust libraries that are compiled into `kaycue.wasm`, and fails if one is not available under MIT. Before you add such a library, check that its license allows this. Tools that are used only for tests do not matter here.
 
 ## Confirmed requirements
 
@@ -70,8 +75,12 @@ KayCue is licensed under Apache 2.0. `packages/node/scripts/licenses.js` writes 
 13. The application can add mandatory filters that users cannot remove, such as `tenant_id = 42`. They apply every time a table is read, including inside joins and unions. A table without an access rule is rejected, and the application can hide columns.
 14. The first version supports `where`, `project`, `extend`, `summarize`, `sort`, `top`, `take`, `count`, and `distinct`. `join` and `union` come later.
 15. A new database must support everything KayCue already accepts before it is added, so that existing queries never break.
-16. The core is built first, without any language wrappers.
+16. There is one core for every language. A language wrapper contains no KQL or SQL logic.
 17. The core is written in Rust, on the condition that it behaves the same on every platform. Therefore, it must not use the clock, the locale, `HashMap` iteration order, Unicode tables from the standard library, or limits that depend on the platform. CI runs the same exact-output test on each platform.
+
+## Open decision
+
+Wrappers use WebAssembly, because one file works on every platform. The project owner has some doubt about it, because it is newer than the traditional C interface. The plan is to build a small Java prototype and measure its speed before building the full Java wrapper. If it is too slow, the same three functions can be compiled as a C library, without changing the core or the messages.
 
 ## What the requirements imply for the design
 

@@ -1,0 +1,73 @@
+# The KayCue wrapper protocol
+
+Every language uses the same core, compiled into one file: `kaycue.wasm`. A language wrapper loads this file and exchanges JSON messages with it. This document describes those messages, and what each wrapper must do.
+
+A wrapper contains no KQL logic. New operators, functions, errors, and suggestions therefore work in every language after a rebuild.
+
+## Calling the core
+
+`kaycue.wasm` needs no imports. It exports its `memory` and three functions:
+
+| Function | Purpose |
+|---|---|
+| `kaycue_reserve(length) → address` | Makes room for a request of `length` bytes |
+| `kaycue_call() → length` | Handles the request, and returns the length of the response in bytes |
+| `kaycue_response() → address` | Returns the address of the response |
+
+To send a message:
+
+1. Encode the request as UTF-8 JSON.
+2. Call `kaycue_reserve` with its length, and write the bytes to `memory` at the returned address.
+3. Call `kaycue_call`, and then `kaycue_response`.
+4. Read the response from `memory`, and decode it as UTF-8 JSON.
+
+Get a new view of `memory` after each call, because the memory can move when it grows. Read addresses and lengths as unsigned 32-bit integers.
+
+An instance holds one schema and one message at a time. Therefore, create one instance for each schema, and never use an instance from two threads at once. If a call fails with a WebAssembly error, discard the instance, because its state is unknown.
+
+## Messages
+
+Every request has a `method`. All listed fields are required, and unknown fields are rejected.
+
+| Method | Other fields | Response |
+|---|---|---|
+| `setSchema` | `tables` | `{}` |
+| `checkAccess` | `access` | `{}` |
+| `compile` | `access`, `maxRows`, `query`, `dialect` | `{sql, params, columns}`, or `{diagnostics}` if the query has errors |
+| `check` | `access`, `query` | `{diagnostics}`, which is empty for a valid query |
+| `complete` | `access`, `query`, `offset` | `{replace, items}` |
+| `hover` | `access`, `query`, `offset` | `{hover}`, which can be null |
+| `sessionSetup` | `dialect` | `{sql}` |
+
+Send `setSchema` first. It replaces any earlier schema.
+
+Any request can also return `{"configError": "..."}`. This means that the application made a mistake, and not the user. Report it with a different error type, because applications must not show it to users.
+
+`cases.json` contains a request and a response for each of these.
+
+### Fields
+
+- **`tables`** is a list of `{"name", "source", "columns"}`. `source` is the name in the database, as a list of parts. `columns` is a list of `[name, type]` pairs, in order. The types are `bool`, `long`, `real`, `string`, and `datetime`.
+- **`access`** is a list of `{"table", "rows", "hide"}`:
+  - `rows` is `"all"`, or `{"where": [...]}` with at least one condition. Every condition must match.
+  - A condition is `{"column": "tenant_id", "test": {"equals": value}}`, or uses `{"in": [value, ...]}`. An empty `in` list matches no rows.
+  - A value is `{"bool": true}`, `{"string": "a"}`, `{"number": 1.5}`, or `{"bigInt": "42"}`. Use `bigInt` for integers if the language has an integer type.
+  - `hide` is a list of column names, which can be empty.
+- **`maxRows`** is a whole number, or null for no limit.
+- **`dialect`** is `postgres`, `mysql`, or `sqlite`.
+- **`params`** contains Booleans, strings, and numbers for `real` values. Integers are `{"bigInt": "42"}`, because many JSON parsers lose digits of large numbers.
+- **`columns`** in a response is a list of `{"name", "type"}`. The type can also be `timespan`, which is a whole number of microseconds.
+- **`diagnostics`** is a list of `{"code", "message", "span"}`.
+- **Positions** (`offset`, `span`, and `replace`) count UTF-16 units, like string indexes in JavaScript, Java, and C#. In a language that indexes strings differently, such as Go or Python, the wrapper must convert them.
+
+## What a wrapper must do
+
+1. **Reject every access rule that it does not fully understand.** This includes missing values, null values, and misspelled options. The core rejects incomplete messages, but it cannot see a condition that the wrapper dropped before sending.
+2. **Make "all rows" an explicit choice** in its API. It must never be the result of leaving something out.
+3. **Copy the application's access rules** when it receives them, so that a later change to a list or map has no effect.
+4. **Report the two kinds of error separately:** `configError` for the application, and `diagnostics` for the user.
+5. **Pass `cases.json`** through its public API. `packages/node/test/cases.test.js` shows how. Add separate tests for mistakes that are specific to the language.
+6. **Test the common database drivers,** because each one has its own rules for parameters.
+7. **Include the files from `dist/`** in the published package: `kaycue.wasm`, `LICENSE`, `NOTICE`, and `THIRD_PARTY_LICENSES.txt`.
+
+`cargo xtask dist` builds those files.

@@ -69,17 +69,16 @@ function wireAccess(tables) {
       throw new KayCueConfigError(`${what}: 'hide' must be an array of column names.`);
     }
     if (allRows === true && !("where" in rule)) {
-      return { table, filters: null, hide: [...hide] };
+      return { table, rows: "all", hide: [...hide] };
     }
     if ("allRows" in rule || !isPlainObject(where) || Object.keys(where).length === 0) {
       throw new KayCueConfigError(`${what} needs either 'where' with at least one column, or 'allRows: true'.`);
     }
     const filters = Object.entries(where).map(([column, value]) => {
-      const list = Array.isArray(value);
-      const values = list ? value : [value];
-      return { column, list, values: Array.from(values, (v) => wireValue(v, `${what}: '${column}'`)) };
+      const convert = (v) => wireValue(v, `${what}: '${column}'`);
+      return { column, test: Array.isArray(value) ? { in: Array.from(value, convert) } : { equals: convert(value) } };
     });
-    return { table, filters, hide: [...hide] };
+    return { table, rows: { where: filters }, hide: [...hide] };
   });
 }
 
