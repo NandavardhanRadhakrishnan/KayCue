@@ -1,0 +1,137 @@
+# KayCue for Node.js
+
+This package lets your application's users query your Postgres or MySQL database in Kusto Query Language (KQL). It translates KQL into parameterized SQL, and your application runs that SQL with its own database driver.
+
+It is a sample wrapper around the Rust core. The core is compiled to WebAssembly, so the same package works on every operating system that Node.js supports.
+
+## Install
+
+You need Node.js 20 or later. The package is not on npm yet, so build it from this repository. The build also needs [Rust](https://rustup.rs).
+
+1. Add the WebAssembly target to Rust:
+
+   ```bash
+   rustup target add wasm32-unknown-unknown
+   ```
+
+2. Build the package from the `packages/node` directory:
+
+   ```bash
+   npm pack
+   ```
+
+3. Install the resulting file in your application:
+
+   ```bash
+   npm install /path/to/KayCue/packages/node/kaycue-0.1.0.tgz
+   ```
+
+People who install that file do not need Rust.
+
+## Use
+
+```js
+import { KayCue, KqlError } from "kaycue";
+
+// Create this once, when the application starts.
+const kaycue = new KayCue({
+  tables: {
+    Events: {
+      source: ["public", "events"],
+      columns: { tenant_id: "long", id: "long", level: "string", created_at: "datetime" },
+    },
+  },
+});
+
+// Create this for each request, from the login session.
+const user = kaycue.forUser({
+  tables: { Events: { where: { tenant_id: session.tenantId }, hide: ["tenant_id"] } },
+  maxRows: 1000,
+});
+
+const { sql, params } = user.compile("Events | where level == 'error' | take 10", "postgres");
+const { rows } = await pool.query(sql, params);
+```
+
+### Set up the connection
+
+Run `kaycue.sessionSetup(dialect)` on every new connection. It sets the time zone to UTC, and without it some date results are wrong. Also set a query timeout, because a valid query can still be slow. [`examples/database.js`](examples/database.js) does both for `pg` and `mysql2`.
+
+With `mysql2`, use `execute` and not `query`, so that the values are bound and never inserted into the SQL text. Also set `timezone: "Z"`, because `mysql2` otherwise reads datetimes in the server's local time zone.
+
+### Decide what users can read
+
+A user can query only the tables that you list in `forUser`. Every other table, and every column in `hide`, looks as if it does not exist.
+
+Each table needs exactly one of these options:
+
+- `where` lists conditions that every row must meet. Users cannot remove them. An array matches any of its values.
+- `allRows: true` allows every row.
+
+A mistake such as an unknown column, a misspelled option, or an `undefined` value throws a `KayCueConfigError`. KayCue never ignores the rule. Log this error, and do not show it to users.
+
+Treat these rules as one layer of protection. A user may learn something about hidden rows from query timing or from errors such as an overflow. Therefore, do not show raw database errors to users, and add the database's own row-level security if your users may be hostile.
+
+### Choose column types
+
+| Type | Postgres | MySQL |
+|---|---|---|
+| `bool` | `boolean` | `TINYINT(1)`, `BIT(1)` |
+| `long` | `smallint`, `integer`, `bigint` | signed integer types |
+| `real` | any numeric type | any numeric type |
+| `string` | `text`, `varchar`, `char` | any text type |
+| `datetime` | `timestamptz`, or `timestamp` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC |
+
+On MySQL, comparing `string` and `real` columns cannot use an index. For large tables, use a `long` column in `where`.
+
+### Read the results
+
+`compile` also returns `columns`, which lists the name and KQL type of each result column. The drivers return some types in their own way:
+
+- `pg` returns `bigint` values as strings, because a JavaScript number cannot hold all of them.
+- `mysql2` returns `bool` values as 0 or 1.
+- Both return datetimes as `Date` objects, which drop everything smaller than a millisecond.
+
+## Support an editor
+
+KayCue does not include an editor, but it provides the data for one. All positions are JavaScript string indexes.
+
+| Method | Returns |
+|---|---|
+| `user.check(query)` | The errors, each with a `code`, a `message`, and a `span` to underline |
+| `user.complete(query, offset)` | The suggestions at the cursor, and the text range that they replace |
+| `user.hover(query, offset)` | A description of the word at the cursor, or `null` |
+
+If a query has errors, `compile` throws a `KqlError` whose `diagnostics` property has the same content as `check`. An HTTP handler can return these to the frontend:
+
+```js
+try {
+  const { sql, params } = user.compile(request.body.query, "postgres");
+  response.json((await pool.query(sql, params)).rows);
+} catch (error) {
+  if (!(error instanceof KqlError)) throw error;
+  response.status(400).json({ diagnostics: error.diagnostics });
+}
+```
+
+## Run the example
+
+The example creates a table named `kaycue_example`, runs a few queries, and removes the table. Run these commands in `packages/node`:
+
+```bash
+npm install
+```
+
+```bash
+npm run build
+```
+
+```bash
+DATABASE_URL=postgres://user:password@127.0.0.1/database npm run example
+```
+
+For MySQL, use a `mysql://` address. If the server is on your own machine and does not use TLS, add `?allowPublicKeyRetrieval=true` to the address. Do not use that option over a network.
+
+## Supported KQL
+
+See the [main README](../../README.md#supported-kql). KayCue reports an error for anything else.

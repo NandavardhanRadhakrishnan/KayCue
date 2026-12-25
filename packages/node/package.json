@@ -1,0 +1,28 @@
+{
+  "name": "kaycue",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lets an application's users query its database in Kusto Query Language (KQL)",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": ["src"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "prepack": "node scripts/build.js",
+    "test": "node --test test/unit.test.js && tsc --noEmit --strict --module nodenext --target es2022 --types node test/types.ts",
+    "test:db": "node --test test/databases.test.js",
+    "example": "node examples/query.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
+    "typescript": "^5.9.0"
+  }
+}

@@ -509,6 +509,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kaycue-wasm"
+version = "0.1.0"
+dependencies = [
+ "kaycue-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
