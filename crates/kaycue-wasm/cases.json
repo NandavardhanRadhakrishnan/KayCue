@@ -1,0 +1,1238 @@
+{
+  "cases": [
+    {
+      "name": "compile for Postgres, with every parameter type",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Events | where id == 9007199254740993 and v > 1.5 and ok == true and name == 'é😀' | project id, name"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "long"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          }
+        ],
+        "params": [
+          {
+            "bigInt": "42"
+          },
+          {
+            "bigInt": "9007199254740993"
+          },
+          1.5,
+          true,
+          "é😀"
+        ],
+        "sql": "SELECT c1 AS \"id\", c2 AS \"name\" FROM (SELECT * FROM (SELECT * FROM (SELECT t.\"tenant\" AS c0, t.\"id\" AS c1, CAST(t.\"name\" AS text) AS c2, CAST(t.\"ts\" AS timestamptz) AS c3, CAST(t.\"v\" AS double precision) AS c4, t.\"ok\" AS c5 FROM \"app\".\"events\" AS t) AS q0 WHERE (c0 = CAST($1 AS bigint))) AS q1 WHERE ((c1 = CAST($2 AS bigint)) AND (c4 > CAST($3 AS double precision)) AND (c5 = CAST($4 AS boolean)) AND (c2 = CAST($5 AS text)))) AS q2"
+      }
+    },
+    {
+      "name": "compile for MySQL",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "mysql",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Events | where ts > datetime(2024-01-01) | summarize count() by name"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "count_",
+            "type": "long"
+          }
+        ],
+        "params": [
+          {
+            "bigInt": "42"
+          },
+          "2024-01-01 00:00:00.000000"
+        ],
+        "sql": "SELECT c2 AS `name`, c6 AS `count_` FROM (SELECT c2, COUNT(*) AS c6 FROM (SELECT * FROM (SELECT * FROM (SELECT t.`tenant` AS c0, t.`id` AS c1, CONVERT(t.`name` USING utf8mb4) COLLATE utf8mb4_0900_bin AS c2, t.`ts` AS c3, CAST(t.`v` AS DOUBLE) AS c4, (t.`ok` <> 0) AS c5 FROM `app`.`events` AS t) AS q0 WHERE (c0 = CAST(? AS SIGNED))) AS q1 WHERE (c3 > CAST(? AS DATETIME(6)))) AS q2 GROUP BY c2) AS q3"
+      }
+    },
+    {
+      "name": "compile for SQLite",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "sqlite",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Events | where ok == true | top 3 by id"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "long"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "ts",
+            "type": "datetime"
+          },
+          {
+            "name": "v",
+            "type": "real"
+          },
+          {
+            "name": "ok",
+            "type": "bool"
+          }
+        ],
+        "params": [
+          {
+            "bigInt": "42"
+          },
+          {
+            "bigInt": "1"
+          },
+          {
+            "bigInt": "3"
+          }
+        ],
+        "sql": "WITH kaycue_q0 AS (SELECT t.\"tenant\" AS c0, t.\"id\" AS c1, t.\"name\" COLLATE BINARY AS c2, CASE WHEN t.\"ts\" IS NULL THEN NULL WHEN t.\"ts\" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' THEN COALESCE(CAST(strftime('%s', substr((t.\"ts\" || '.'), 1, instr((t.\"ts\" || '.'), '.') - 1) || rtrim(ltrim(substr((t.\"ts\" || '.'), instr((t.\"ts\" || '.'), '.') + 1), '0123456789'), '.')) AS INTEGER), abs(-9223372036854775807 - 1)) * 1000000 + CAST(round(CAST('0' || substr((t.\"ts\" || '.'), instr((t.\"ts\" || '.'), '.')) AS REAL) * 1000000) AS INTEGER) ELSE abs(-9223372036854775807 - 1) END AS c3, CAST(t.\"v\" AS REAL) AS c4, (t.\"ok\" <> 0) AS c5 FROM \"app\".\"events\" AS t), kaycue_q1 AS (SELECT * FROM kaycue_q0 AS q0 WHERE (c0 = CAST(? AS INTEGER))), kaycue_q2 AS (SELECT * FROM kaycue_q1 AS q1 WHERE (c5 = CAST(? AS INTEGER))), kaycue_q3 AS (SELECT q2.*, c1 AS s2_0 FROM kaycue_q2 AS q2), kaycue_q4 AS (SELECT * FROM kaycue_q3 AS q3 ORDER BY s2_0 DESC NULLS LAST LIMIT ?) SELECT c1 AS \"id\", c2 AS \"name\", strftime('%Y-%m-%dT%H:%M:%S', (c3 - (((c3 % 1000000) + 1000000) % 1000000)) / 1000000, 'unixepoch') || printf('.%06dZ', (((c3 % 1000000) + 1000000) % 1000000)) AS \"ts\", c4 AS \"v\", c5 AS \"ok\" FROM kaycue_q4 AS q4 ORDER BY s2_0 DESC NULLS LAST"
+      }
+    },
+    {
+      "name": "maxRows limits the result",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": 10,
+        "method": "compile",
+        "query": "Events | project id"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "long"
+          }
+        ],
+        "params": [
+          {
+            "bigInt": "42"
+          },
+          {
+            "bigInt": "10"
+          }
+        ],
+        "sql": "SELECT c1 AS \"id\" FROM (SELECT * FROM (SELECT * FROM (SELECT t.\"tenant\" AS c0, t.\"id\" AS c1, CAST(t.\"name\" AS text) AS c2, CAST(t.\"ts\" AS timestamptz) AS c3, CAST(t.\"v\" AS double precision) AS c4, t.\"ok\" AS c5 FROM \"app\".\"events\" AS t) AS q0 WHERE (c0 = CAST($1 AS bigint))) AS q1 LIMIT CAST($2 AS bigint)) AS q2"
+      }
+    },
+    {
+      "name": "maxRows can be zero",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": 0,
+        "method": "compile",
+        "query": "Events | project id"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "long"
+          }
+        ],
+        "params": [
+          {
+            "bigInt": "42"
+          },
+          {
+            "bigInt": "0"
+          }
+        ],
+        "sql": "SELECT c1 AS \"id\" FROM (SELECT * FROM (SELECT * FROM (SELECT t.\"tenant\" AS c0, t.\"id\" AS c1, CAST(t.\"name\" AS text) AS c2, CAST(t.\"ts\" AS timestamptz) AS c3, CAST(t.\"v\" AS double precision) AS c4, t.\"ok\" AS c5 FROM \"app\".\"events\" AS t) AS q0 WHERE (c0 = CAST($1 AS bigint))) AS q1 LIMIT CAST($2 AS bigint)) AS q2"
+      }
+    },
+    {
+      "name": "a query with errors",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Events | where name == '😀' and nope == 1"
+      },
+      "response": {
+        "diagnostics": [
+          {
+            "code": "unknown_column",
+            "message": "There is no column named 'nope' here.",
+            "span": {
+              "end": 36,
+              "start": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an empty query",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": null,
+        "method": "compile",
+        "query": ""
+      },
+      "response": {
+        "diagnostics": [
+          {
+            "code": "syntax",
+            "message": "Expected a table name.",
+            "span": {
+              "end": 0,
+              "start": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a table without a rule looks missing",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Secrets"
+      },
+      "response": {
+        "diagnostics": [
+          {
+            "code": "unknown_table",
+            "message": "The table 'Secrets' does not exist, or you cannot access it.",
+            "span": {
+              "end": 7,
+              "start": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a hidden column looks missing",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Events | project tenant"
+      },
+      "response": {
+        "diagnostics": [
+          {
+            "code": "unknown_column",
+            "message": "There is no column named 'tenant' here.",
+            "span": {
+              "end": 23,
+              "start": 17
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "all rows",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": "all",
+            "table": "Events"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Events | project id"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "long"
+          }
+        ],
+        "params": [],
+        "sql": "SELECT c1 AS \"id\" FROM (SELECT t.\"tenant\" AS c0, t.\"id\" AS c1, CAST(t.\"name\" AS text) AS c2, CAST(t.\"ts\" AS timestamptz) AS c3, CAST(t.\"v\" AS double precision) AS c4, t.\"ok\" AS c5 FROM \"app\".\"events\" AS t) AS q0"
+      }
+    },
+    {
+      "name": "a list filter, and a whole number for a real column",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "in": [
+                      {
+                        "number": 1
+                      },
+                      {
+                        "bigInt": "9007199254740993"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "v",
+                  "test": {
+                    "equals": {
+                      "number": 3
+                    }
+                  }
+                },
+                {
+                  "column": "ok",
+                  "test": {
+                    "equals": {
+                      "bool": true
+                    }
+                  }
+                },
+                {
+                  "column": "name",
+                  "test": {
+                    "equals": {
+                      "string": "a"
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Events | project id"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "long"
+          }
+        ],
+        "params": [
+          {
+            "bigInt": "1"
+          },
+          {
+            "bigInt": "9007199254740993"
+          },
+          3.0,
+          true,
+          "a"
+        ],
+        "sql": "SELECT c1 AS \"id\" FROM (SELECT * FROM (SELECT t.\"tenant\" AS c0, t.\"id\" AS c1, CAST(t.\"name\" AS text) AS c2, CAST(t.\"ts\" AS timestamptz) AS c3, CAST(t.\"v\" AS double precision) AS c4, t.\"ok\" AS c5 FROM \"app\".\"events\" AS t) AS q0 WHERE ((((c0 IN (CAST($1 AS bigint), CAST($2 AS bigint))) AND (c4 = CAST($3 AS double precision))) AND (c5 = CAST($4 AS boolean))) AND (c2 = CAST($5 AS text)))) AS q1"
+      }
+    },
+    {
+      "name": "an empty list matches no rows",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "in": []
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Events | project id"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "long"
+          }
+        ],
+        "params": [],
+        "sql": "SELECT c1 AS \"id\" FROM (SELECT * FROM (SELECT t.\"tenant\" AS c0, t.\"id\" AS c1, CAST(t.\"name\" AS text) AS c2, CAST(t.\"ts\" AS timestamptz) AS c3, CAST(t.\"v\" AS double precision) AS c4, t.\"ok\" AS c5 FROM \"app\".\"events\" AS t) AS q0 WHERE (1 = 0)) AS q1"
+      }
+    },
+    {
+      "name": "an unknown dialect",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "dialect": "oracle",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Events"
+      },
+      "response": {
+        "configError": "Unknown dialect 'oracle'. Use 'postgres', 'mysql', or 'sqlite'."
+      }
+    },
+    {
+      "name": "check a valid query",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "check",
+        "query": "Events | count"
+      },
+      "response": {
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "check finds several errors",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "check",
+        "query": "Events | where a == 1 | take x"
+      },
+      "response": {
+        "diagnostics": [
+          {
+            "code": "unknown_column",
+            "message": "There is no column named 'a' here. Did you mean 'v'?",
+            "span": {
+              "end": 16,
+              "start": 15
+            }
+          },
+          {
+            "code": "invalid_value",
+            "message": "The number of rows must be a whole number, such as 10.",
+            "span": {
+              "end": 30,
+              "start": 29
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "complete tables",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "complete",
+        "offset": 0,
+        "query": ""
+      },
+      "response": {
+        "items": [
+          {
+            "detail": "table",
+            "documentation": "",
+            "insertText": "Events",
+            "kind": "table",
+            "label": "Events"
+          }
+        ],
+        "replace": {
+          "end": 0,
+          "start": 0
+        }
+      }
+    },
+    {
+      "name": "complete a column after a surrogate pair",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "complete",
+        "offset": 34,
+        "query": "Events | where name == '😀' and na"
+      },
+      "response": {
+        "items": [
+          {
+            "detail": "string",
+            "documentation": "",
+            "insertText": "name",
+            "kind": "column",
+            "label": "name"
+          }
+        ],
+        "replace": {
+          "end": 34,
+          "start": 32
+        }
+      }
+    },
+    {
+      "name": "hover over a column after a surrogate pair",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "hover",
+        "offset": 33,
+        "query": "Events | where name == '😀' and name"
+      },
+      "response": {
+        "hover": {
+          "documentation": "",
+          "span": {
+            "end": 36,
+            "start": 32
+          },
+          "title": "name: string"
+        }
+      }
+    },
+    {
+      "name": "hover over nothing",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "hover",
+        "offset": 9,
+        "query": "Events | "
+      },
+      "response": {
+        "hover": null
+      }
+    },
+    {
+      "name": "valid access",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {}
+    },
+    {
+      "name": "session setup for Postgres",
+      "request": {
+        "dialect": "postgres",
+        "method": "sessionSetup"
+      },
+      "response": {
+        "sql": "SET TIME ZONE 'UTC'"
+      }
+    },
+    {
+      "name": "session setup for MySQL",
+      "request": {
+        "dialect": "mysql",
+        "method": "sessionSetup"
+      },
+      "response": {
+        "sql": "SET time_zone = '+00:00'"
+      }
+    },
+    {
+      "name": "rejects a rule for an unknown table",
+      "request": {
+        "access": [
+          {
+            "hide": [],
+            "rows": "all",
+            "table": "Typo"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "The access policy names an unknown table 'Typo'."
+      }
+    },
+    {
+      "name": "rejects a filter on an unknown column",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "typo",
+                  "test": {
+                    "equals": {
+                      "number": 42
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "A row filter uses an unknown column 'typo' in 'Events'."
+      }
+    },
+    {
+      "name": "rejects a filter without conditions",
+      "request": {
+        "access": [
+          {
+            "hide": [],
+            "rows": {
+              "where": []
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "The access rule for 'Events' has no conditions."
+      }
+    },
+    {
+      "name": "rejects a string for a long column",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "string": "42"
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "The row filter value for 'tenant' in 'Events' is not a valid long."
+      }
+    },
+    {
+      "name": "rejects a fraction for a long column",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 1.5
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "The value for 'tenant' in 'Events' does not fit the column's type."
+      }
+    },
+    {
+      "name": "rejects a number too large to be exact",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "number": 9007199254740992
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "The value for 'tenant' in 'Events' does not fit the column's type."
+      }
+    },
+    {
+      "name": "rejects an integer that does not fit in 64 bits",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "equals": {
+                      "bigInt": "9223372036854775808"
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "The value for 'tenant' in 'Events' does not fit the column's type."
+      }
+    },
+    {
+      "name": "rejects a wrong value inside a list",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "tenant"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "tenant",
+                  "test": {
+                    "in": [
+                      {
+                        "number": 1
+                      },
+                      {
+                        "bool": true
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "table": "Events"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "The row filter value for 'tenant' in 'Events' is not a valid long."
+      }
+    },
+    {
+      "name": "rejects hiding an unknown column",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "typo"
+            ],
+            "rows": "all",
+            "table": "Events"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "The access policy hides an unknown column 'typo' in 'Events'."
+      }
+    },
+    {
+      "name": "rejects hiding every column",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "key"
+            ],
+            "rows": "all",
+            "table": "Secrets"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "The access policy hides every column of 'Secrets'."
+      }
+    },
+    {
+      "name": "rejects a table without columns",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': At least one column is required."
+      }
+    },
+    {
+      "name": "rejects an unknown column type",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "a",
+                "integer"
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 'a' has the unknown type 'integer'. Use bool, long, real, string, or datetime."
+      }
+    },
+    {
+      "name": "rejects a table without a source",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "a",
+                "long"
+              ]
+            ],
+            "name": "T",
+            "source": []
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': The source name is not valid."
+      }
+    }
+  ],
+  "tables": [
+    {
+      "columns": [
+        [
+          "tenant",
+          "long"
+        ],
+        [
+          "id",
+          "long"
+        ],
+        [
+          "name",
+          "string"
+        ],
+        [
+          "ts",
+          "datetime"
+        ],
+        [
+          "v",
+          "real"
+        ],
+        [
+          "ok",
+          "bool"
+        ]
+      ],
+      "name": "Events",
+      "source": [
+        "app",
+        "events"
+      ]
+    },
+    {
+      "columns": [
+        [
+          "key",
+          "string"
+        ]
+      ],
+      "name": "Secrets",
+      "source": [
+        "Secrets"
+      ]
+    }
+  ]
+}

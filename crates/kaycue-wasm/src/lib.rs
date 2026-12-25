@@ -1,13 +1,7 @@
-//! Exposes the KayCue core to JavaScript as a WebAssembly module.
+//! Exposes the KayCue core to other languages as a WebAssembly module.
 //!
-//! WebAssembly functions can pass only numbers, so requests and responses are JSON text in a
-//! shared buffer. The caller asks for space with [`kaycue_reserve`], writes the request there,
-//! and calls [`kaycue_call`]. The response is then at [`kaycue_response`].
-//!
-//! A module instance holds one schema. JavaScript creates one instance per schema, so the
-//! garbage collector frees it, and nothing here needs a handle.
-//!
-//! All offsets in the JSON are in UTF-16 units, like JavaScript string indexes.
+//! `PROTOCOL.md` describes the functions and messages, and `cases.json` tests them. Keep both
+//! up to date, because every language wrapper relies on them.
 
 use std::cell::RefCell;
 
@@ -15,7 +9,7 @@ use kaycue_core::{
     byte_offset, utf16_offset, AccessPolicy, CompletionKind, Diagnostic, Dialect, RowFilter, ScalarType, Schema, Span,
     Table, Translator, Value,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value as Json};
 
 #[derive(Default)]
@@ -59,13 +53,36 @@ pub extern "C" fn kaycue_response() -> *const u8 {
 #[derive(Deserialize)]
 #[serde(tag = "method", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 enum Request {
-    SetSchema { tables: Vec<TableConfig> },
-    CheckAccess { access: Vec<Access> },
-    Compile { access: Vec<Access>, max_rows: Option<u32>, query: String, dialect: String },
-    Check { access: Vec<Access>, query: String },
-    Complete { access: Vec<Access>, query: String, offset: usize },
-    Hover { access: Vec<Access>, query: String, offset: usize },
-    SessionSetup { dialect: String },
+    SetSchema {
+        tables: Vec<TableConfig>,
+    },
+    CheckAccess {
+        access: Vec<Access>,
+    },
+    Compile {
+        access: Vec<Access>,
+        #[serde(deserialize_with = "required")]
+        max_rows: Option<u32>,
+        query: String,
+        dialect: String,
+    },
+    Check {
+        access: Vec<Access>,
+        query: String,
+    },
+    Complete {
+        access: Vec<Access>,
+        query: String,
+        offset: usize,
+    },
+    Hover {
+        access: Vec<Access>,
+        query: String,
+        offset: usize,
+    },
+    SessionSetup {
+        dialect: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -77,23 +94,41 @@ struct TableConfig {
     columns: Vec<(String, String)>,
 }
 
+/// Reads an optional value whose field must be present, even if it is null. A wrapper that
+/// forgets a limit then gets an error, and not an unlimited query.
+fn required<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    Option::deserialize(deserializer)
+}
+
 /// What the user may read in one table.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Access {
     table: String,
-    /// `None` allows every row.
-    filters: Option<Vec<Filter>>,
+    rows: Rows,
     hide: Vec<String>,
+}
+
+/// Allowing every row must be explicit, so that a wrapper cannot do it by leaving something out.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Rows {
+    All,
+    Where(Vec<Filter>),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Filter {
     column: String,
-    values: Vec<WireValue>,
-    /// Whether the application gave a list, which can be empty.
-    list: bool,
+    test: Test,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Test {
+    Equals(WireValue),
+    In(Vec<WireValue>),
 }
 
 #[derive(Deserialize)]
@@ -153,21 +188,25 @@ impl State {
     fn policy(&self, access: Vec<Access>) -> Result<AccessPolicy, String> {
         let mut policy = AccessPolicy::new();
         for rule in access {
-            policy = policy.allow_all_rows(&rule.table);
-            for filter in rule.filters.unwrap_or_default() {
-                let ty = self.column_type(&rule.table, &filter.column);
-                let mut values = Vec::new();
-                for value in filter.values {
-                    values.push(core_value(value, ty).ok_or_else(|| {
-                        format!("The value for '{}' in '{}' does not fit the column's type.", filter.column, rule.table)
-                    })?);
+            let filters = match rule.rows {
+                Rows::All => Vec::new(),
+                Rows::Where(filters) if filters.is_empty() => {
+                    return Err(format!("The access rule for '{}' has no conditions.", rule.table));
                 }
-                let filter = match (filter.list, values.pop()) {
-                    (false, Some(value)) if values.is_empty() => RowFilter::Equals(filter.column, value),
-                    (false, _) => return Err(format!("The filter on '{}' needs one value.", filter.column)),
-                    (true, last) => {
-                        values.extend(last);
-                        RowFilter::In(filter.column, values)
+                Rows::Where(filters) => filters,
+            };
+            policy = policy.allow_all_rows(&rule.table);
+            for Filter { column, test } in filters {
+                let ty = self.column_type(&rule.table, &column);
+                let convert = |value| {
+                    core_value(value, ty).ok_or_else(|| {
+                        format!("The value for '{column}' in '{}' does not fit the column's type.", rule.table)
+                    })
+                };
+                let filter = match test {
+                    Test::Equals(value) => RowFilter::equals(&column, convert(value)?),
+                    Test::In(values) => {
+                        RowFilter::is_in(&column, values.into_iter().map(convert).collect::<Result<Vec<_>, _>>()?)
                     }
                 };
                 policy = policy.allow_rows(&rule.table, filter);
@@ -288,5 +327,67 @@ fn completion_kind(kind: CompletionKind) -> &'static str {
         CompletionKind::Function => "function",
         CompletionKind::Aggregate => "aggregate",
         _ => "keyword",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every language wrapper runs the same file through its public API.
+    ///
+    /// After an intended change, run this with UPDATE_GOLDEN=1 and review the difference.
+    #[test]
+    fn shared_cases() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/cases.json");
+        let mut file: Json = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let schema = json!({ "method": "setSchema", "tables": file["tables"] }).to_string();
+        let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+        for case in file["cases"].as_array_mut().unwrap() {
+            let mut state = State::default();
+            handle(&mut state, schema.as_bytes()).unwrap();
+            let response = handle(&mut state, case["request"].to_string().as_bytes())
+                .unwrap_or_else(|message| json!({ "configError": message }));
+            if update {
+                case["response"] = response;
+            } else {
+                assert_eq!(response, case["response"], "{}", case["name"]);
+            }
+        }
+        if update {
+            std::fs::write(path, serde_json::to_string_pretty(&file).unwrap() + "\n").unwrap();
+        }
+    }
+
+    /// A wrapper that builds a message wrongly must get an error, and never more access.
+    #[test]
+    fn incomplete_messages_are_rejected() {
+        let schema = r#"{"method":"setSchema","tables":[{"name":"T","source":["T"],"columns":[["a","long"]]}]}"#;
+        let valid = r#"{"table":"T","rows":"all","hide":[]}"#;
+        let compile = |access: &str, rest: &str| {
+            let mut state = State::default();
+            handle(&mut state, schema.as_bytes()).unwrap();
+            let request = format!(r#"{{"method":"compile","query":"T","dialect":"sqlite","access":[{access}]{rest}}}"#);
+            handle(&mut state, request.as_bytes())
+        };
+        assert!(compile(valid, r#","maxRows":null"#).is_ok());
+        assert!(compile(valid, "").is_err(), "no maxRows");
+        assert!(compile(valid, r#","maxRows":null,"maxRow":5"#).is_err(), "unknown field");
+        for access in [
+            r#"{"table":"T","hide":[]}"#,
+            r#"{"table":"T","rows":null,"hide":[]}"#,
+            r#"{"table":"T","rows":"All","hide":[]}"#,
+            r#"{"table":"T","rows":{"where":[]},"hide":[]}"#,
+            r#"{"table":"T","rows":{"where":null},"hide":[]}"#,
+            r#"{"table":"T","rows":{"where":[{"column":"a"}]},"hide":[]}"#,
+            r#"{"table":"T","rows":{"where":[{"column":"a","test":null}]},"hide":[]}"#,
+            r#"{"table":"T","rows":{"where":[{"column":"a","test":{"equals":null}}]},"hide":[]}"#,
+            r#"{"table":"T","rows":{"where":[{"column":"a","test":{"in":[null]}}]},"hide":[]}"#,
+            r#"{"table":"T","rows":"all"}"#,
+            r#"{"table":"T","rows":"all","hide":[],"where":[]}"#,
+        ] {
+            assert!(compile(access, r#","maxRows":null"#).is_err(), "{access}");
+        }
+        assert!(handle(&mut State::default(), b"").is_err());
     }
 }

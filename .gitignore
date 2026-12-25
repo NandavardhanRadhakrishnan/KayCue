@@ -5,3 +5,4 @@ node_modules
 /packages/node/LICENSE
 /packages/node/NOTICE
 /packages/node/THIRD_PARTY_LICENSES.txt
+/dist

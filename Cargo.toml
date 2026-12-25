@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/kaycue-core", "crates/kaycue-db-tests", "crates/kaycue-wasm"]
+members = ["crates/kaycue-core", "crates/kaycue-db-tests", "crates/kaycue-wasm", "crates/xtask"]
 # The database tests need running servers, so plain `cargo test` leaves them out.
-default-members = ["crates/kaycue-core"]
+default-members = ["crates/kaycue-core", "crates/kaycue-wasm"]
 
 [workspace.package]
 version = "0.1.0"
