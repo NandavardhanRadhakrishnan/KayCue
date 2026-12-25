@@ -47,9 +47,9 @@ type Condition struct {
 
 // Equals allows the rows in which a column has a value.
 //
-// The value must match the column's type. It must be a bool, a string, an integer, or a finite floating-point number, or have a
-// type that is based on one of these. For a real column, use a floating-point number. Every
-// other value is a mistake that [KayCue.ForUser] reports, including nil and pointers.
+// The value must match the column's type. It must be a bool, a string, an integer, or a finite
+// floating-point number, or have a type that is based on one of these. Every other value is a
+// mistake that [KayCue.ForUser] reports, including nil and pointers.
 func Equals(column string, value any) Condition {
 	wire, err := wireValue(value)
 	return Condition{column, message{"equals": wire}, err}

@@ -90,7 +90,7 @@ Each table needs exactly one of these options:
 - `"where"` lists conditions that every row must meet. Users cannot remove them. A list or tuple matches any of its values, and an empty one matches no rows.
 - `"all_rows": True` allows every row.
 
-The values in `where` can be `bool`, `int`, `float`, or `str`. The type must fit the column. For a `real` column, write `3.0` and not `3`.
+The values in `where` can be `bool`, `int`, `float`, or `str`. The type must fit the column. A `real` column also accepts an `int`.
 
 A mistake such as an unknown column, a misspelled option, or a `None` value raises a `KayCueConfigError`. KayCue never ignores the rule. Log this error, and do not show it to users. A misspelled argument of `for_user` itself raises a `TypeError`, as usual in Python.
 

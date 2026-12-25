@@ -310,10 +310,24 @@ fn span(query: &str, span: Span) -> Json {
     json!({ "start": utf16_offset(query, span.start), "end": utf16_offset(query, span.end) })
 }
 
+/// A query can have an error at every character, so this must not read the whole query for each one.
 fn diagnostics(query: &str, found: &[Diagnostic]) -> Vec<Json> {
+    // The last position in bytes and in UTF-16 units. Most errors are in order, so the next
+    // position is usually a short distance after it.
+    let mut last = (0, 0);
+    let mut offset = |byte: usize| {
+        if byte < last.0 {
+            last = (0, 0);
+        }
+        last = (byte, last.1 + utf16_offset(&query[last.0..], byte - last.0));
+        last.1
+    };
     found
         .iter()
-        .map(|d| json!({ "code": d.code.as_str(), "message": d.message, "span": span(query, d.span) }))
+        .map(|d| {
+            let span = json!({ "start": offset(d.span.start), "end": offset(d.span.end) });
+            json!({ "code": d.code.as_str(), "message": d.message, "span": span })
+        })
         .collect()
 }
 
@@ -397,6 +411,16 @@ mod tests {
             assert!(compile(access, r#","maxRows":null"#).is_err(), "{access}");
         }
         assert!(handle(&mut State::default(), b"").is_err());
+    }
+
+    #[test]
+    fn many_errors_keep_correct_positions() {
+        let query = "é😀$ ".repeat(8_000);
+        let errors = kaycue_core::Translator::new(&Schema::default(), &AccessPolicy::new()).unwrap().check(&query);
+        assert!(errors.len() > 8_000);
+        for (found, error) in diagnostics(&query, &errors).iter().zip(&errors).step_by(501) {
+            assert_eq!(found["span"], span(&query, error.span));
+        }
     }
 
     /// A filter that compares with a slightly different number would match the wrong rows.

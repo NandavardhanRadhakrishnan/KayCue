@@ -96,7 +96,7 @@ A mistake, such as an unknown column or a nil value, returns a `*kaycue.ConfigEr
 - The zero value `kaycue.AccessRule{}`, and `Where()` without conditions.
 - A pointer, `[]byte`, `time.Time`, `time.Duration`, or any type that implements `driver.Valuer`, such as `sql.NullInt64`. Convert it to a basic type first.
 - A `NaN` or infinite number, an integer that does not fit in an `int64`, and text that is not valid UTF-8.
-- A value of the wrong type. Use an integer for a `long` column, and a floating-point number for a `real` column.
+- A value of the wrong type. A `long` column needs a whole number, and a `real` column accepts any number.
 
 Types that you define from a basic type, such as `type TenantID int64`, work.
 

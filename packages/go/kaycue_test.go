@@ -231,7 +231,7 @@ func TestMistakesNeverAllowMoreRows(t *testing.T) {
 		"invalid text":           kaycue.Where(kaycue.Equals("name", "a\xff")),
 		"invalid text in a list": kaycue.Where(kaycue.In("name", []string{"a", "a\xff"})),
 		"invalid hidden column":  kaycue.AllRows().Hide("tenant\xff"),
-		"integer for a real":     kaycue.Where(kaycue.Equals("v", 3)),
+		"too large for a real":   kaycue.Where(kaycue.Equals("v", int64(1<<53+1))),
 		"mixed list":             kaycue.Where(kaycue.In("tenant", []any{42, true})),
 		"list of bytes":          kaycue.Where(kaycue.In("tenant", []byte("42"))),
 		"list of raw JSON":       kaycue.Where(kaycue.In("tenant", json.RawMessage("42"))),
@@ -287,6 +287,8 @@ func TestFilterValues(t *testing.T) {
 	}
 	equal(t, params(kaycue.In("tenant", []any{1, 2.0}), kaycue.Equals("v", 3.0), kaycue.Equals("ok", true), kaycue.Equals("name", "a")),
 		[]any{int64(1), int64(2), 3.0, true, "a"})
+	// An integer for a real column becomes a floating-point number.
+	equal(t, params(kaycue.Equals("v", 3)), []any{3.0})
 	equal(t, params(kaycue.Equals("ok", false), kaycue.Equals("name", ""), kaycue.Equals("tenant", 0)), []any{false, "", int64(0)})
 	equal(t, params(kaycue.Equals("tenant", tenantID(math.MinInt64)), kaycue.Equals("name", region("eu"))), []any{int64(math.MinInt64), "eu"})
 	equal(t, params(kaycue.In("tenant", []uint64{math.MaxInt64})), []any{int64(math.MaxInt64)})
@@ -432,4 +434,16 @@ func BenchmarkNew(b *testing.B) {
 	for b.Loop() {
 		must(kaycue.New(schema))
 	}
+}
+
+func TestManyErrorsKeepCorrectPositions(t *testing.T) {
+	query := strings.Repeat("é😀$ \xff", 3_000)
+	found := must(newUser(t, tenant42).Check(query))
+	dollars := 0
+	for _, d := range found {
+		if query[d.Span.Start:d.Span.End] == "$" {
+			dollars++
+		}
+	}
+	equal(t, dollars, 3_000)
 }

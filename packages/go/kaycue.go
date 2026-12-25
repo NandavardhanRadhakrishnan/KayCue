@@ -308,8 +308,21 @@ func (u *UserQueries) callAt(method, query string, offset int) (*response, error
 }
 
 func fromWire(query string, diagnostics []Diagnostic) []Diagnostic {
-	for i := range diagnostics {
-		diagnostics[i].Span = diagnostics[i].Span.fromWire(query)
+	// A query can have an error at every character, so this must not read the whole query for each
+	// one. Most errors are in order, so the next position is usually shortly after the last one.
+	var lastByte, lastUnit int
+	convert := func(unit int) int {
+		if unit < lastUnit {
+			lastByte, lastUnit = 0, 0
+		}
+		rest := query[lastByte:]
+		next := ByteOffset(rest, unit-lastUnit)
+		lastUnit += UTF16Offset(rest[:next], next)
+		lastByte += next
+		return lastByte
+	}
+	for i, d := range diagnostics {
+		diagnostics[i].Span = Span{convert(d.Span.Start), convert(d.Span.End)}
 	}
 	return diagnostics
 }

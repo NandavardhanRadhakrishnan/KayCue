@@ -242,6 +242,8 @@ def test_row_filters_accept_lists_and_common_mappings() -> None:
         return types(for_rule({"where": where}).compile("Events", "postgres").params)
 
     assert params({"tenant": [1, 2], "v": 3.0, "ok": True, "name": "a"}) == types([1, 2, 3.0, True, "a"])
+    # An integer for a real column becomes a float.
+    assert params({"v": 3}) == types([3.0])
     assert params({"tenant": (1, 2)}) == types([1, 2])
     assert params(MappingProxyType(OrderedDict(tenant=1))) == types([1])
     # The column decides what a whole float means.
