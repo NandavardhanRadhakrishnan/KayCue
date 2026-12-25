@@ -20,6 +20,7 @@ The repository contains no code yet, so there are no build, lint, or test comman
 6. It gives the frontend the data it needs for features such as autocomplete hints.
 7. It does not need to include a query editor.
 8. It must be possible to add MongoDB support later.
+9. An unsupported KQL feature returns a clear error, never a wrong result. If any supported database cannot run a feature correctly, either natively or through emulation, KayCue rejects that feature on every database. For example, a feature that works on Postgres but not on MySQL is rejected on both.
 
 ## Proposed requirements (not yet confirmed)
 
@@ -29,9 +30,8 @@ The project owner has not explicitly confirmed these. Check with them before bui
 2. KayCue generates the database query, and the application runs it. KayCue never connects to the database.
 3. It reports errors with their position in the query, and provides hover information.
 4. User values are never inserted directly into the SQL text, which prevents injection.
-5. An unsupported KQL feature returns a clear error, never a wrong result.
-6. The application can add mandatory filters that users cannot remove, such as `tenant_id = 42`.
-7. The first version supports Postgres and MySQL, with wrappers for Java and Node.js.
+5. The application can add mandatory filters that users cannot remove, such as `tenant_id = 42`.
+6. The first version supports Postgres and MySQL, with wrappers for Java and Node.js.
 
 ## What the requirements imply for the design
 
