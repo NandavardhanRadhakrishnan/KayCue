@@ -1,0 +1,68 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  # The exact-output test must pass on every platform with the same expected file.
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: cargo test --locked --release
+
+  core-32-bit-and-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - run: rustup target add i686-unknown-linux-gnu wasm32-unknown-unknown
+      - run: cargo test --locked --target i686-unknown-linux-gnu
+      - run: cargo build --locked --release --target wasm32-unknown-unknown
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm test
+        working-directory: tools/kql-conformance
+
+  databases:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: kaycue
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: kaycue
+          MYSQL_DATABASE: kaycue
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -pkaycue" --health-interval 5s --health-retries 20
+    env:
+      KAYCUE_POSTGRES_URL: postgres://postgres:kaycue@127.0.0.1/postgres
+      KAYCUE_MYSQL_URL: mysql://root:kaycue@127.0.0.1/kaycue
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked -p kaycue-db-tests

@@ -1,0 +1,11 @@
+[package]
+name = "kaycue-db-tests"
+description = "Runs generated queries on real Postgres and MySQL servers"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dev-dependencies]
+kaycue-core = { path = "../kaycue-core" }
+mysql = { version = "26", default-features = false, features = ["minimal-rust"] }
+postgres = "0.19"

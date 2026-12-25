@@ -1,0 +1,13 @@
+[package]
+name = "kaycue-core"
+description = "Translates KQL queries into database queries"
+version.workspace = true
+edition.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+# These collections iterate in a random order, which would make output vary.
+[lints.clippy]
+disallowed_types = "deny"

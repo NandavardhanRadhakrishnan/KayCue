@@ -1,0 +1,177 @@
+//! What the application tells KayCue: which tables exist, and what the current user may read.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use crate::types::{ScalarType, Value};
+
+/// A mistake in the schema or the access policy. This is the application's error, not the
+/// user's, so applications should log it and not show it to users.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigError(pub(crate) String);
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// The longest column name that every database accepts. Postgres truncates longer ones.
+const MAX_NAME_BYTES: usize = 63;
+
+pub(crate) fn check_column_name(name: &str) -> Result<(), &'static str> {
+    if name.is_empty() {
+        Err("A column name cannot be empty.")
+    } else if name.len() > MAX_NAME_BYTES {
+        Err("A column name cannot be longer than 63 bytes.")
+    } else if name.starts_with(' ') || name.ends_with(' ') || name.chars().any(char::is_control) {
+        Err("A column name cannot contain control characters, or start or end with a space.")
+    } else {
+        Ok(())
+    }
+}
+
+/// A table that queries can name.
+#[derive(Debug, Clone)]
+pub struct Table {
+    pub(crate) name: String,
+    pub(crate) source: Vec<String>,
+    pub(crate) columns: Vec<(String, ScalarType)>,
+}
+
+impl Table {
+    /// Creates a table whose name in the database is also `name`.
+    pub fn new(name: impl Into<String>) -> Self {
+        let name = name.into();
+        Table { source: vec![name.clone()], name, columns: Vec::new() }
+    }
+
+    /// Sets the table's name in the database, one part at a time: `["public", "events"]`.
+    pub fn source<S: Into<String>>(mut self, parts: impl IntoIterator<Item = S>) -> Self {
+        self.source = parts.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Adds a column. The name must match the database exactly.
+    ///
+    /// See the crate documentation for the database types that each [`ScalarType`] supports.
+    pub fn column(mut self, name: impl Into<String>, ty: ScalarType) -> Self {
+        self.columns.push((name.into(), ty));
+        self
+    }
+
+    fn check(&self) -> Result<(), ConfigError> {
+        let fail = |message: String| Err(ConfigError(format!("Table '{}': {message}", self.name)));
+        if self.name.is_empty() {
+            return fail("The name cannot be empty.".into());
+        }
+        if self.source.is_empty() || self.source.iter().any(|p| p.is_empty() || p.contains('\0')) {
+            return fail("The source name is not valid.".into());
+        }
+        if self.columns.is_empty() {
+            return fail("At least one column is required.".into());
+        }
+        let mut seen = BTreeSet::new();
+        for (name, ty) in &self.columns {
+            if let Err(message) = check_column_name(name) {
+                return fail(format!("Column '{name}': {message}"));
+            }
+            if *ty == ScalarType::Timespan {
+                return fail(format!("Column '{name}': Table columns cannot have the type timespan."));
+            }
+            if !seen.insert(name) {
+                return fail(format!("Column '{name}' is declared twice."));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// All the tables in the application's database that KayCue may know about.
+#[derive(Debug, Clone, Default)]
+pub struct Schema {
+    pub(crate) tables: BTreeMap<String, Table>,
+}
+
+impl Schema {
+    /// Checks the tables and builds a schema.
+    pub fn new(tables: impl IntoIterator<Item = Table>) -> Result<Self, ConfigError> {
+        let mut schema = Schema::default();
+        for table in tables {
+            table.check()?;
+            let name = table.name.clone();
+            if schema.tables.insert(name.clone(), table).is_some() {
+                return Err(ConfigError(format!("Table '{name}' is declared twice.")));
+            }
+        }
+        Ok(schema)
+    }
+}
+
+/// A condition that every row must meet before a user's query can see it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RowFilter {
+    /// The column equals the value. String comparison is case-sensitive.
+    Equals(String, Value),
+    /// The column equals one of the values. An empty list matches no rows.
+    In(String, Vec<Value>),
+    /// Every filter matches. An empty list matches all rows.
+    All(Vec<RowFilter>),
+}
+
+impl RowFilter {
+    /// Requires `column` to equal `value`.
+    pub fn equals(column: impl Into<String>, value: impl Into<Value>) -> Self {
+        RowFilter::Equals(column.into(), value.into())
+    }
+
+    /// Requires `column` to equal one of `values`.
+    pub fn is_in<V: Into<Value>>(column: impl Into<String>, values: impl IntoIterator<Item = V>) -> Self {
+        RowFilter::In(column.into(), values.into_iter().map(Into::into).collect())
+    }
+}
+
+/// What the current user may read. A table without a rule cannot be queried, and it
+/// looks to the user as if it does not exist.
+#[derive(Debug, Clone, Default)]
+pub struct AccessPolicy {
+    /// The allowed tables, each with the condition that its rows must meet.
+    pub(crate) rules: BTreeMap<String, Option<RowFilter>>,
+    pub(crate) hidden: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl AccessPolicy {
+    /// A policy that allows nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Allows every row of a table.
+    pub fn allow_all_rows(mut self, table: impl Into<String>) -> Self {
+        self.rules.entry(table.into()).or_default();
+        self
+    }
+
+    /// Allows only the rows of a table that match the filter. If this is called more than
+    /// once for a table, a row must match every filter.
+    pub fn allow_rows(mut self, table: impl Into<String>, filter: RowFilter) -> Self {
+        let rule = self.rules.entry(table.into()).or_default();
+        *rule = Some(match rule.take() {
+            Some(existing) => RowFilter::All(vec![existing, filter]),
+            None => filter,
+        });
+        self
+    }
+
+    /// Hides a column. Queries cannot use it, and autocomplete and errors never mention it.
+    /// Row filters can still use it.
+    ///
+    /// This does not allow the table by itself, so a table that has only hidden columns and
+    /// no `allow` call is a configuration error.
+    pub fn hide_column(mut self, table: impl Into<String>, column: impl Into<String>) -> Self {
+        self.hidden.entry(table.into()).or_default().insert(column.into());
+        self
+    }
+}

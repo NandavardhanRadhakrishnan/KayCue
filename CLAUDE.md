@@ -8,7 +8,37 @@ KayCue lets any application, in any language, give its users a way to query its 
 
 ## Status
 
-The repository contains no code yet, so there are no build, lint, or test commands. Add them here, including how to run a single test, when the first code lands.
+The core works for Postgres and MySQL. There are no language wrappers yet.
+
+## Commands
+
+```bash
+cargo test                                    # core tests, which need no database
+cargo test -p kaycue-core --test api hover    # only the tests in api.rs whose name contains "hover"
+UPDATE_GOLDEN=1 cargo test --test golden      # accept new SQL output, then review the diff of golden.txt
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+(cd tools/kql-conformance && npm ci && npm test)   # compare with Microsoft's KQL analyzer
+```
+
+The database tests run every query on both servers and compare the rows. They use only temporary tables:
+
+```bash
+KAYCUE_POSTGRES_URL=postgres://user:pass@127.0.0.1/db KAYCUE_MYSQL_URL=mysql://user:pass@127.0.0.1/db cargo test -p kaycue-db-tests
+```
+
+## Architecture
+
+A query passes through these stages in `crates/kaycue-core/src`: `lexer` → `parser` → `ast` → `binder` → `plan` → `sql`.
+
+- `binder.rs` is the only stage that sees the schema and the access policy. It resolves names, checks types, and adds the mandatory row filter as the first step of the plan.
+- `plan.rs` is the boundary between KQL and the databases. Each node's comment defines its exact meaning, including for nulls, and every backend must reproduce it. Backends cannot reject a plan. A feature that some database cannot run must be rejected in the parser or binder, so that validity never depends on the database.
+- `sql.rs` writes one nested subquery per plan step. `value()` keeps exact null behavior, and `truth()` writes simpler SQL for places where null and false mean the same. MySQL parameters are positional, so parameters must be pushed in the order in which they appear in the text.
+- `Expr::new` in `plan.rs` counts how often a backend repeats each operand. If a backend starts to repeat an operand more often, update the factor there, because it prevents exponentially large SQL.
+- `assist.rs` serves autocomplete and hover. It uses the scopes that the binder records for each operator, even when the query has errors.
+- `catalog.rs` holds the names and documentation of operators and functions. To add a function, add it there and in `Binder::call`.
+
+To change behavior, add a query to `tests/queries.kql`, which feeds the exact-output, database, and conformance tests, and add its expected rows to `crates/kaycue-db-tests/tests/databases.rs`.
 
 ## Confirmed requirements
 
@@ -28,10 +58,7 @@ The repository contains no code yet, so there are no build, lint, or test comman
 14. The first version supports `where`, `project`, `extend`, `summarize`, `sort`, `top`, `take`, `count`, and `distinct`. `join` and `union` come later.
 15. A new database must support everything KayCue already accepts before it is added, so that existing queries never break.
 16. The core is built first, without any language wrappers.
-
-## Open decision
-
-The core's implementation language is not decided. Rust is proposed, and the project owner is comparing it with C and C++. Do not write core code until they choose.
+17. The core is written in Rust, on the condition that it behaves the same on every platform. Therefore, it must not use the clock, the locale, `HashMap` iteration order, Unicode tables from the standard library, or limits that depend on the platform. CI runs the same exact-output test on each platform.
 
 ## What the requirements imply for the design
 

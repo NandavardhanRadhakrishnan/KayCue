@@ -1,0 +1,25 @@
+Events
+Events | where id == 1
+Events | where name != 'a' and not(v == 1.5) or ok
+Events | where name =~ 'ERRor 1' or name !~ name or name in~ ('A', 'b') or name !in ('x')
+Events | where name contains 'Ab' and name !startswith_cs 'x' and name endswith name
+Events | where ts between (datetime(2024-01-01) .. 1d) and id !between (1 .. 5) and v between (1 .. 2.5)
+Events | where ts > ago(1h) and now() - ts < 90m
+Events | extend e = v == v, f = id != id, g = id in (1, 2), h = name !in ('a')
+Events | extend q = id / 2, r = id / id, m = -id % 3, x = id / 2.0, n = -9223372036854775808, z = v * 1e300
+Events | extend b = bin(id, 10), c = bin(v, 0.5), d = bin(ts, 7d), s = ts + 1h - 5m
+Events | extend a = iff(ok, 1, 2.5), b = coalesce(name, 'none'), c = strcat(name, '-', name), d = strlen(name)
+Events | where isnull(id) or isnotnull(v) or isempty(name) or isnotempty(name) or isempty(id)
+Events | project renamed = id, id, twice = id * 2, ['odd "`? name'] = ok
+Events | extend id = id + 1, old = id | where id > 1
+Events | summarize count(), sum(id), sum(v), avg(id), dcount(name), countif(ok), min(ts), max(v) by bin(ts, 1h), name
+Events | summarize rate = sum(v) / count(), total = sum(id) + 1
+Events | summarize count(), count() by big = id > 100
+Events | summarize by name, copy = name
+Events | sort by name asc, v desc nulls first, id | where ok | project name | take 5
+Events | top 3 by v + 1 asc nulls last | extend id = 0
+Events | order by id | summarize count() by name | limit 2
+Events | distinct name, ok | count
+Events | distinct *
+Events | filter ['name'] == @"C:\x ""y""" // a comment
+Events | where name == "tab\t\u00e9\ud83d\ude00'" and id == 0xFF;
