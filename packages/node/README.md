@@ -171,3 +171,9 @@ DATABASE_URL=sqlite:data.db npm run example
 ## Supported KQL
 
 See the [main README](../../README.md#supported-kql). KayCue reports an error for anything else.
+
+## License
+
+KayCue is available under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). The package also contains compiled code from a few other open-source projects. Their licenses are in `THIRD_PARTY_LICENSES.txt`, which the build creates.
+
+KayCue is an independent project. It is not affiliated with, endorsed by, or sponsored by Microsoft. It uses the names "Kusto Query Language" and "KQL" only to describe the query language that it accepts. Microsoft and Azure are trademarks of the Microsoft group of companies.

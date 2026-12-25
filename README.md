@@ -15,3 +15,9 @@ For a Rust example, the supported column types, and what the application must do
 - Functions: `ago`, `bin`, `coalesce`, `iff`, `isempty`, `isnotempty`, `isnotnull`, `isnull`, `not`, `now`, `strcat`, and `strlen`.
 
 Any other KQL feature produces an error that names the feature.
+
+## License
+
+KayCue is available under the [Apache License 2.0](LICENSE). The Node.js package contains compiled code from a few other open-source projects, and its build writes their licenses to `THIRD_PARTY_LICENSES.txt`.
+
+KayCue is an independent project. It is not affiliated with, endorsed by, or sponsored by Microsoft. It uses the names "Kusto Query Language" and "KQL" only to describe the query language that it accepts. Microsoft and Azure are trademarks of the Microsoft group of companies.

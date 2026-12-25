@@ -2,3 +2,6 @@
 node_modules
 /packages/node/src/kaycue.wasm
 *.tgz
+/packages/node/LICENSE
+/packages/node/NOTICE
+/packages/node/THIRD_PARTY_LICENSES.txt

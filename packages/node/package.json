@@ -3,6 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "description": "Lets an application's users query its database in Kusto Query Language (KQL)",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NandavardhanRadhakrishnan/KayCue.git",
+    "directory": "packages/node"
+  },
   "type": "module",
   "exports": {
     ".": {
@@ -10,7 +16,7 @@
       "default": "./src/index.js"
     }
   },
-  "files": ["src"],
+  "files": ["src", "NOTICE", "THIRD_PARTY_LICENSES.txt"],
   "engines": { "node": ">=20" },
   "scripts": {
     "build": "node scripts/build.js",
