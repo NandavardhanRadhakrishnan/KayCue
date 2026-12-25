@@ -71,7 +71,20 @@ final class DatabaseTest extends TestCase
             // Quotes, backslashes, and characters that some drivers use for parameters, as a value and as a name.
             foreach (["?", '??', ':a', '$1', "'", '"', '`', '\\', "\\'", '\\"?', "'?", '`?', '-- ?', '/* ? */', "' OR 1=1 --"] as $text) {
                 $literal = "'" . addcslashes($text, "\\'") . "'";
-                $rows = $this->rows("T | where id == 1 | project x = strcat({$literal}, name), ['a" . addcslashes($text, "\\'") . "'] = id");
+                $query = "T | where id == 1 | project x = strcat({$literal}, name), ['a" . addcslashes($text, "\\'") . "'] = id";
+                if ($driver === 'pdo' && $this->database->dialect === 'postgres' && in_array($text, ['\\', '\\"?'], true)) {
+                    // PDO would misread these names, so there must be an error and not a wrong result.
+                    try {
+                        $this->rows($query);
+                        self::fail($text);
+                    } catch (\RuntimeException $error) {
+                        self::assertStringContainsString('backslash', $error->getMessage());
+                    }
+                    $query = "T | where id == 1 | project x = strcat({$literal}, name)";
+                    self::assertSame([['x' => "{$text}a"]], $this->rows($query));
+                    continue;
+                }
+                $rows = $this->rows($query);
                 self::assertSame([['x' => "{$text}a", "a{$text}" => '1']], array_map(static fn(array $r): array => array_map(strval(...), $r), $rows), $text);
             }
 

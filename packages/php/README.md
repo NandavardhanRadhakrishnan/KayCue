@@ -114,7 +114,7 @@ Each driver has its own traps. [`examples/database.php`](examples/database.php) 
 | `mysqli` | `runMysqli` | |
 | `sqlite3` | `runSqlite3` | |
 
-- **PDO for Postgres** does not support the `$1` parameters that Postgres uses. It sends null for every value, without an error. The row filters then match no rows, and the `maxRows` limit disappears. `runPdoPostgres` creates the prepared statement with SQL instead, and uses PDO only to run it. This needs three round trips, and PDO quotes the values instead of binding them. If you can choose, use `pg_query_params` from the `pgsql` extension.
+- **PDO for Postgres** does not support the `$1` parameters that Postgres uses. It sends null for every value, without an error. The row filters then match no rows, and the `maxRows` limit disappears. `runPdoPostgres` replaces them with PDO's own `?` parameters outside quoted names, checks that every value has one, and lets PDO bind the values. It throws an error for a column name with a backslash at the end or before a double quote, because PDO can misread it. The `pgsql` extension needs no such step, because `pg_query_params` supports `$1`.
 - **PDO** has no type for floats, and PHP rounds a float to 14 digits when it becomes a string. The functions write all 17 digits.
 - **`$statement->execute($params)`** in PDO sends every value as a string. Use `bindValue` with a type.
 - **PDO for MySQL** inserts the values into the SQL text by default. It then also replaces a `?` inside a column name.
@@ -128,7 +128,7 @@ Each table needs exactly one of these options:
 - `where` lists conditions that every row must meet. Users cannot remove them. A list matches any of its values, and an empty list matches no rows.
 - `'allRows' => true` allows every row.
 
-The values must have the type of the column. For a `long` column, use an `int` and not a string such as `'42'`. For a `real` column, use a `float`, such as `3.0`. Dates and enums are not supported.
+The values must have the type of the column. For a `long` column, use an `int` and not a string such as `'42'`. A `real` column accepts a `float` or an `int`. Dates and enums are not supported.
 
 A mistake such as an unknown column, a misspelled option, or a null value throws a `ConfigException`. KayCue never ignores the rule. Log this error, and do not show it to users.
 

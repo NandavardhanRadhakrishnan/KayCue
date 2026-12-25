@@ -64,23 +64,34 @@ function runPgsql(\PgSql\Connection $connection, CompiledQuery $query): array
  * Runs a query with PDO for Postgres.
  *
  * PDO does not support the `$1` parameters of Postgres, and sends null for each of them without an error.
- * Therefore, this creates a prepared statement with SQL, and uses PDO's `?` only to run it.
+ * Therefore, this replaces them with `?`, which PDO turns back into `$1`, and so on. The values are bound.
  *
  * @return list<array<string, mixed>>
  */
 function runPdoPostgres(\PDO $pdo, CompiledQuery $query): array
 {
-    $name = 'kaycue_' . bin2hex(random_bytes(8));
-    $pdo->exec("PREPARE {$name} AS {$query->sql}");
-    $params = postgresParams($query);
-    $list = $params === [] ? '' : '(' . implode(', ', array_fill(0, count($params), '?')) . ')';
-    // Postgres does not accept bound parameters in EXECUTE, so PDO must quote the values here.
-    $statement = $pdo->prepare("EXECUTE {$name}{$list}", [\PDO::ATTR_EMULATE_PREPARES => true]);
-    $statement->execute($params);
-    $rows = $statement->fetchAll(\PDO::FETCH_ASSOC);
-    // After an error, the prepared statement exists until the connection closes.
-    $pdo->exec("DEALLOCATE {$name}");
-    return $rows;
+    if (str_contains($query->sql, '\\"')) {
+        // Older versions of PDO read this as an escaped quote, but Postgres does not.
+        throw new \RuntimeException('PDO does not support names with a backslash at the end or before a double quote.');
+    }
+    // KayCue writes each parameter exactly once and in order, which this checks. Names in quotes can
+    // contain anything, so they must stay the same.
+    $count = 0;
+    $sql = preg_replace_callback('/"[^"]*"|\'[^\']*\'|\$[0-9]*|\?/', static function (array $match) use (&$count): string {
+        if ($match[0][0] === '"' || $match[0][0] === "'") {
+            return $match[0];
+        }
+        if ($match[0] !== '$' . ++$count) {
+            throw new \RuntimeException("The SQL has an unexpected '{$match[0]}'.");
+        }
+        return '?';
+    }, $query->sql);
+    if ($sql === null || $count !== count($query->params)) {
+        throw new \RuntimeException('The SQL and the values do not match.');
+    }
+    $statement = $pdo->prepare($sql, [\PDO::ATTR_EMULATE_PREPARES => false]);
+    $statement->execute(postgresParams($query));
+    return $statement->fetchAll(\PDO::FETCH_ASSOC);
 }
 
 /**

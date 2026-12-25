@@ -144,7 +144,7 @@ final class KayCueTest extends TestCase
         yield 'a string for a long column' => [['where' => ['tenant' => '42']]];
         yield 'a bool for a long column' => [['where' => ['tenant' => true]]];
         yield 'an int for a bool column' => [['where' => ['ok' => 1]]];
-        yield 'an int for a real column' => [['where' => ['v' => 3]]];
+        yield 'an int that a real cannot hold' => [['where' => ['v' => 2 ** 53 + 1]]];
         yield 'a fraction for a long column' => [['where' => ['tenant' => 1.5]]];
         yield 'an integer that overflowed to a float' => [['where' => ['tenant' => PHP_INT_MAX + 1]]];
         yield 'a map' => [['where' => ['tenant' => ['equals' => 42]]]];
@@ -209,6 +209,7 @@ final class KayCueTest extends TestCase
     public function testRowFiltersAcceptListsAndConvertNumbers(): void
     {
         $params = fn(array $where): array => $this->kaycue->forUser(['Events' => ['where' => $where]])->compile('Events', 'postgres')->params;
+        self::assertSame([3.0], $params(['v' => 3]));
         self::assertSame([1, 2, 3.0, true, 'a'], $params(['tenant' => [1, 2.0], 'v' => 3.0, 'ok' => true, 'name' => 'a']));
         self::assertSame([false, '', '0', 0], $params(['ok' => false, 'name' => ['', '0'], 'tenant' => 0]));
         self::assertSame([], $params(['tenant' => []]));
