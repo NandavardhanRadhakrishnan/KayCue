@@ -117,9 +117,9 @@ try {
 }
 ```
 
-## Run the example
+## Run the examples
 
-The example creates a table named `kaycue_example`, runs a few queries, and removes the table. Run these commands in `packages/node`:
+Run these commands in `packages/node`. The examples use SQLite in memory by default, so they need no database server, but they do need Node.js 22.13 or later.
 
 ```bash
 npm install
@@ -129,17 +129,44 @@ npm install
 npm run build
 ```
 
+### Playground
+
+The playground is a web page with a query editor. It shows suggestions while you type, underlines errors, and explains the word under the mouse. It also shows the generated SQL.
+
 ```bash
 npm run example
 ```
 
-This uses SQLite in memory, so it needs no database server, but it does need Node.js 22.13 or later. To use another database, set `DATABASE_URL`:
+Then open <http://localhost:3000>. [`server.js`](examples/playground/server.js) shows how a backend uses KayCue, and [`index.html`](examples/playground/index.html) shows how an editor uses the suggestions. The page lets you choose a tenant to show the effect of the access rules. A real application must take the tenant from the login session.
+
+### Script
+
+This runs a few queries in the terminal. [`query.js`](examples/query.js) is the shortest complete example.
 
 ```bash
-DATABASE_URL=postgres://user:password@127.0.0.1/database npm run example
+npm run example:script
 ```
 
-For a SQLite file, use an address such as `sqlite:data.db`. For MySQL, use a `mysql://` address. If the server is on your own machine and does not use TLS, add `?allowPublicKeyRetrieval=true` to the address. Do not use that option over a network.
+### Other databases
+
+Set `DATABASE_URL` to use another database with either example. They create tables whose names start with `kaycue_`, and remove them at the end.
+
+- For a SQLite file, use an address such as `sqlite:data.db`.
+- For Postgres, use `postgres://user:password@127.0.0.1/database`.
+- For MySQL, use `mysql://user:password@127.0.0.1/database`. If the server is on your own machine and does not use TLS, add `?allowPublicKeyRetrieval=true`. Do not use that option over a network.
+
+In the Windows Command Prompt, set the variable first:
+
+```bat
+set "DATABASE_URL=sqlite:data.db"
+npm run example
+```
+
+On macOS and Linux:
+
+```bash
+DATABASE_URL=sqlite:data.db npm run example
+```
 
 ## Supported KQL
 
