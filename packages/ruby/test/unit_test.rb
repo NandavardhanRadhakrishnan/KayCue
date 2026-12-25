@@ -187,9 +187,11 @@ class UnitTest < Minitest::Test
   def test_row_filters_accept_lists_and_convert_numbers_to_the_type_of_the_column
     actual = params({ tenant: [1, 2.0], v: 3.0, ok: true, name: "a", id: 2**63 - 1 })
     assert_equal [1, 2, 3.0, true, "a", 2**63 - 1], actual
+    # An Integer for a real column becomes a Float.
+    assert_instance_of Float, params({ v: 3 }).first
     assert_equal [Integer, Integer, Float, TrueClass, String, Integer], actual.map(&:class)
-    # The core accepts an Integer only for a long column.
-    assert_rejected({ where: { v: 3 } })
+    # A real cannot hold every large integer.
+    assert_rejected({ where: { v: 2**53 + 1 } })
     assert_equal [], params({ tenant: [] })
     assert_match(/1 = 0/, SCHEMA.for_user(tables: { Events: { where: { tenant: [] } } }).compile("Events", "mysql").sql)
   end

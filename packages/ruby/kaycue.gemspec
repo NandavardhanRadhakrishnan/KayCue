@@ -5,7 +5,7 @@ require_relative "lib/kaycue/version"
 Gem::Specification.new do |spec|
   spec.name = "kaycue"
   spec.version = KayCue::VERSION
-  spec.authors = ["Nandavardhan Radhakrishnan"]
+  spec.authors = ["The KayCue authors"]
   spec.summary = "Lets an application's users query its database in Kusto Query Language (KQL)"
   spec.homepage = "https://github.com/NandavardhanRadhakrishnan/KayCue"
   spec.license = "Apache-2.0"
