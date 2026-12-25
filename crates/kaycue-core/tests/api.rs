@@ -174,7 +174,7 @@ fn large_queries_fail_safely_on_a_small_stack() {
         let long_or = format!("Events | where {}", vec!["id == 1"; 1000].join(" or "));
         for (query, valid) in [(nested(30), true), (calls(30), true), (sum(30), true), (long_or, true)] {
             assert_eq!(errors(&query).is_empty(), valid, "{query:.60}");
-            for dialect in [Dialect::Postgres, Dialect::MySql] {
+            for dialect in [Dialect::Postgres, Dialect::MySql, Dialect::Sqlite] {
                 with(|t| t.compile(&query, dialect)).unwrap();
             }
         }

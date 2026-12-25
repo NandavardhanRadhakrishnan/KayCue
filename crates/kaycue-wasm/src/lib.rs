@@ -121,7 +121,8 @@ fn parse_dialect(name: &str) -> Result<Dialect, String> {
     match name {
         "postgres" => Ok(Dialect::Postgres),
         "mysql" => Ok(Dialect::MySql),
-        _ => Err(format!("Unknown dialect '{name}'. Use 'postgres' or 'mysql'.")),
+        "sqlite" => Ok(Dialect::Sqlite),
+        _ => Err(format!("Unknown dialect '{name}'. Use 'postgres', 'mysql', or 'sqlite'.")),
     }
 }
 

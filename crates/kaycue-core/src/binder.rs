@@ -141,6 +141,7 @@ pub(crate) fn bind(
         diagnostics: Vec::new(),
         scope: Scope { columns: Vec::new(), uncertain: true },
         column_costs: Vec::new(),
+        overflowing: BTreeSet::new(),
         steps: Vec::new(),
         total_cost: 0,
         aggregates: None,
@@ -209,6 +210,8 @@ struct Binder {
     scope: Scope,
     /// The cost of computing each column, indexed by id.
     column_costs: Vec<u64>,
+    /// Columns whose [`Expr::may_overflow`] is true.
+    overflowing: BTreeSet<ColumnId>,
     steps: Vec<Step>,
     total_cost: u64,
     /// Present while binding `summarize` expressions, outside any aggregate call.
@@ -295,6 +298,9 @@ impl Binder {
             return id;
         }
         let id = self.new_column(expr.cost);
+        if expr.may_overflow {
+            self.overflowing.insert(id);
+        }
         computed.push((id, expr));
         id
     }
@@ -361,6 +367,7 @@ impl Binder {
         // Grouping computes each column once, so later uses are cheap.
         for key in &keys {
             self.column_costs[*key] = 1;
+            self.overflowing.remove(key);
         }
         self.steps.push(Step::Aggregate { keys, aggregates });
     }
@@ -533,7 +540,8 @@ impl Binder {
                     return self.fail(span, DiagnosticCode::TypeMismatch, message);
                 }
                 let cost = self.column_costs[column.id];
-                return Ok(Expr { kind: ExprKind::Column(column.id), ty: column.ty, cost });
+                let may_overflow = self.overflowing.contains(&column.id);
+                return Ok(Expr { kind: ExprKind::Column(column.id), ty: column.ty, cost, may_overflow });
             }
             ast::ExprKind::Literal(literal) => return Ok(Expr::literal(literal.clone())),
             ast::ExprKind::And(items) | ast::ExprKind::Or(items) => {
@@ -725,10 +733,14 @@ impl Binder {
             };
             let (aggregate, ty) = self.aggregate_call(name, args, span)?;
             let id = self.new_column(1);
+            let may_overflow = matches!(&aggregate, Aggregate::Sum(e) if e.may_overflow);
+            if may_overflow {
+                self.overflowing.insert(id);
+            }
             let mut outer = outer;
             outer.push((id, aggregate));
             self.aggregates = Some(outer);
-            return Ok(Expr::new(ExprKind::Column(id), ty));
+            return Ok(Expr { may_overflow, ..Expr::new(ExprKind::Column(id), ty) });
         }
         let (kind, ty) = match name.name.as_str() {
             "now" => {

@@ -21,6 +21,8 @@ test("compiles a query", () => {
   assert.deepEqual(out.params, [42n, 9007199254740993n, 1.5, true]);
   assert.deepEqual(out.columns, [{ name: "id", type: "long" }]);
   assert.match(user.compile("Events", "mysql").sql, /`app`\.`events`.*\?/);
+  // SQLite drivers cannot bind a boolean, so it becomes an integer.
+  assert.deepEqual(user.compile("Events | where ok == true", "sqlite").params, [42n, 1n]);
 });
 
 test("maxRows limits the result", () => {
@@ -126,7 +128,7 @@ test("rejects an invalid schema", () => {
 
 test("rejects arguments of the wrong type", () => {
   assert.throws(() => user.compile(undefined, "postgres"), TypeError);
-  assert.throws(() => user.compile("Events", "sqlite"), KayCueConfigError);
+  assert.throws(() => user.compile("Events", "oracle"), KayCueConfigError);
   assert.throws(() => user.complete("Events", -1), TypeError);
 });
 

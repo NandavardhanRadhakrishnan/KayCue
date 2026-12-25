@@ -1,13 +1,10 @@
-// Runs KQL queries against a real database. Set DATABASE_URL first, as the README explains.
+// Runs KQL queries against a real database. By default, this is SQLite in memory. To use another
+// database, set DATABASE_URL to a sqlite:, postgres://, or mysql:// address.
 // It creates the table kaycue_example, and removes it at the end.
 import { KayCue, KqlError } from "../src/index.js";
 import { openDatabase } from "./database.js";
 
-const url = process.env.DATABASE_URL;
-if (!url) {
-  console.error("Set DATABASE_URL to a postgres:// or mysql:// address.");
-  process.exit(1);
-}
+const url = process.env.DATABASE_URL ?? "sqlite::memory:";
 
 // 1. Describe the tables once, when the application starts.
 const kaycue = new KayCue({
@@ -42,7 +39,8 @@ async function runKql(query) {
 }
 
 const statement = (sql) => db.run({ sql, params: [] });
-const timestamp = db.dialect === "postgres" ? "timestamptz" : "datetime(6)";
+const timestamp = { postgres: "timestamptz", mysql: "datetime(6)", sqlite: "text" }[db.dialect];
+console.log(`Using ${db.dialect}.`);
 await statement(
   `CREATE TABLE kaycue_example (tenant_id bigint, id bigint, level varchar(20), created_at ${timestamp}, duration double precision)`,
 );

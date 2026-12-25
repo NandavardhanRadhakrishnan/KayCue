@@ -16,7 +16,7 @@ fn output_matches_golden_file() {
     let mut actual = String::new();
     for query in include_str!("queries.kql").lines() {
         writeln!(actual, "# {query}").unwrap();
-        for dialect in [Dialect::Postgres, Dialect::MySql] {
+        for dialect in [Dialect::Postgres, Dialect::MySql, Dialect::Sqlite] {
             let out = translator.compile(query, dialect).unwrap_or_else(|e| panic!("{query}: {e:?}"));
             if dialect == Dialect::Postgres {
                 let columns: Vec<_> = out.columns.iter().map(|c| format!("{}: {}", c.name, c.ty)).collect();
