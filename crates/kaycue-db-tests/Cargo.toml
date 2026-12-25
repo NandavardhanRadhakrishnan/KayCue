@@ -1,6 +1,6 @@
 [package]
 name = "kaycue-db-tests"
-description = "Runs generated queries on real Postgres and MySQL servers"
+description = "Runs generated queries on real databases"
 publish = false
 version.workspace = true
 edition.workspace = true
@@ -9,3 +9,4 @@ edition.workspace = true
 kaycue-core = { path = "../kaycue-core" }
 mysql = { version = "26", default-features = false, features = ["minimal-rust"] }
 postgres = "0.19"
+rusqlite = { version = "0.37", features = ["bundled"] }

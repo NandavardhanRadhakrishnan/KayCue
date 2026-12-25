@@ -78,6 +78,9 @@ pub(crate) struct Expr {
     /// An upper bound on how much text any backend writes for this expression, including
     /// the columns it uses. Databases may expand those inline.
     pub cost: u64,
+    /// Whether this is integer arithmetic that nothing has checked for overflow yet. SQLite does
+    /// not report an overflow, so its backend adds a check, which repeats the expression.
+    pub may_overflow: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,34 +189,55 @@ pub(crate) enum ExprKind {
 impl Expr {
     pub fn new(kind: ExprKind, ty: ScalarType) -> Self {
         let sum = |items: &[Expr]| items.iter().fold(0_u64, |total, e| total.saturating_add(e.cost));
+        let checked = |e: &Expr| e.cost.saturating_mul(if e.may_overflow { 2 } else { 1 });
+        let repeat = |operands: &[(u64, u64)]| {
+            operands.iter().fold(0_u64, |total, (times, cost)| total.saturating_add(cost.saturating_mul(*times)))
+        };
         // The factor is how often the most verbose backend repeats each operand.
         let operands = match &kind {
             ExprKind::Column(_) | ExprKind::Literal(_) | ExprKind::Now => 0,
             ExprKind::And(items) | ExprKind::Or(items) | ExprKind::Coalesce(items) | ExprKind::Concat(items) => {
                 sum(items)
             }
-            ExprKind::In { item, list, .. } => item.cost.saturating_add(sum(list)),
-            ExprKind::Equal { left, right, .. } => left.cost.saturating_add(right.cost).saturating_mul(2),
-            ExprKind::Arith { op: ArithOp::Mod, left, right } => left.cost.saturating_add(right.cost.saturating_mul(3)),
-            ExprKind::Text { left, right, .. } => left.cost.saturating_add(right.cost.saturating_mul(2)),
-            ExprKind::Compare { left, right, .. }
-            | ExprKind::Arith { left, right, .. }
-            | ExprKind::TimeBetween { left, right } => left.cost.saturating_add(right.cost),
-            ExprKind::Between { item, low, high } => item.cost.saturating_add(low.cost).saturating_add(high.cost),
+            ExprKind::In { item, list, .. } => checked(item).saturating_add(sum(list)),
+            ExprKind::Equal { left, right, .. } => repeat(&[(2, checked(left)), (2, checked(right))]),
+            ExprKind::Arith { op: ArithOp::Mod, left, right } => repeat(&[(2, checked(left)), (3, checked(right))]),
+            ExprKind::Text { left, right, .. } => repeat(&[(2, left.cost), (3, right.cost)]),
+            ExprKind::Compare { left, right, .. } => repeat(&[(1, checked(left)), (1, checked(right))]),
+            ExprKind::Arith { left, right, .. } | ExprKind::TimeBetween { left, right } => {
+                left.cost.saturating_add(right.cost)
+            }
+            ExprKind::Between { item, low, high } => {
+                repeat(&[(1, checked(item)), (1, checked(low)), (1, checked(high))])
+            }
             ExprKind::AddTime { time, span } => time.cost.saturating_add(span.cost),
-            ExprKind::Bin { value, size } => value.cost.saturating_add(size.cost.saturating_mul(2)).saturating_mul(2),
+            ExprKind::Bin { value, size } if size.ty == ScalarType::Real => repeat(&[(5, value.cost), (6, size.cost)]),
+            ExprKind::Bin { value, size } => repeat(&[(3, value.cost), (3, size.cost)]),
             ExprKind::If { condition, then, otherwise } => {
                 condition.cost.saturating_add(then.cost).saturating_add(otherwise.cost)
             }
+            ExprKind::ToReal(e) => checked(e),
             ExprKind::FoldCase { text, .. } => text.cost.saturating_add(26),
             ExprKind::Not(e)
             | ExprKind::IsNull(e)
             | ExprKind::IsEmpty(e)
             | ExprKind::Negate(e)
-            | ExprKind::ToReal(e)
             | ExprKind::TextLength(e) => e.cost,
         };
-        Expr { kind, ty, cost: operands.saturating_add(1) }
+        let is_integer = matches!(ty, ScalarType::Long | ScalarType::DateTime | ScalarType::Timespan);
+        let may_overflow = is_integer
+            && match &kind {
+                ExprKind::Arith { op: ArithOp::Mod, .. } => false,
+                ExprKind::Arith { .. }
+                | ExprKind::Negate(_)
+                | ExprKind::AddTime { .. }
+                | ExprKind::TimeBetween { .. }
+                | ExprKind::Bin { .. } => true,
+                ExprKind::If { then, otherwise, .. } => then.may_overflow || otherwise.may_overflow,
+                ExprKind::Coalesce(items) => items.iter().any(|i| i.may_overflow),
+                _ => false,
+            };
+        Expr { kind, ty, cost: operands.saturating_add(1), may_overflow }
     }
 
     pub fn literal(literal: Literal) -> Self {

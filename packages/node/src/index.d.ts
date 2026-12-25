@@ -1,4 +1,4 @@
-export type Dialect = "postgres" | "mysql";
+export type Dialect = "postgres" | "mysql" | "sqlite";
 export type ColumnType = "bool" | "long" | "real" | "string" | "datetime";
 export type FilterValue = boolean | number | bigint | string;
 
@@ -100,6 +100,6 @@ export class KayCue {
   constructor(options: { tables: Record<string, TableDefinition> });
   /** Applies one user's access rules. This is cheap enough to call for each request. */
   forUser(options: UserOptions): UserQueries;
-  /** The statement that must run once on each new database connection. */
+  /** The statement that must run once on each new database connection. For SQLite, it does nothing. */
   sessionSetup(dialect: Dialect): string;
 }

@@ -3,6 +3,17 @@ import mysql from "mysql2/promise";
 import pg from "pg";
 
 export async function openDatabase(url, kaycue) {
+  if (url.startsWith("sqlite:")) {
+    // This module is built into Node.js 22.13 and later, so SQLite needs no server or driver.
+    const { DatabaseSync } = await import("node:sqlite");
+    const database = new DatabaseSync(url.slice("sqlite:".length));
+    return {
+      dialect: "sqlite",
+      // This blocks Node.js while a query runs. For large tables, use a worker thread.
+      run: async ({ sql, params }) => database.prepare(sql).all(...params),
+      close: async () => database.close(),
+    };
+  }
   if (url.startsWith("postgres")) {
     const pool = new pg.Pool({
       connectionString: url,

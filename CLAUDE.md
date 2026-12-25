@@ -8,7 +8,7 @@ KayCue lets any application, in any language, give its users a way to query its 
 
 ## Status
 
-The core works for Postgres and MySQL. `packages/node` is a sample wrapper for Node.js. It is not published to npm.
+The core works for Postgres, MySQL, and SQLite. `packages/node` is a sample wrapper for Node.js. It is not published to npm.
 
 ## Commands
 
@@ -21,7 +21,7 @@ cargo fmt --all
 (cd tools/kql-conformance && npm ci && npm test)   # compare with Microsoft's KQL analyzer
 ```
 
-The database tests run every query on both servers and compare the rows. They use only temporary tables:
+The database tests run every query on Postgres, MySQL, and SQLite, and compare the rows. SQLite is built in. The two servers need an address, and the tests use only temporary tables there:
 
 ```bash
 KAYCUE_POSTGRES_URL=postgres://user:pass@127.0.0.1/db KAYCUE_MYSQL_URL=mysql://user:pass@127.0.0.1/db cargo test -p kaycue-db-tests
@@ -41,7 +41,7 @@ A query passes through these stages in `crates/kaycue-core/src`: `lexer` → `pa
 
 - `binder.rs` is the only stage that sees the schema and the access policy. It resolves names, checks types, and adds the mandatory row filter as the first step of the plan.
 - `plan.rs` is the boundary between KQL and the databases. Each node's comment defines its exact meaning, including for nulls, and every backend must reproduce it. Backends cannot reject a plan. A feature that some database cannot run must be rejected in the parser or binder, so that validity never depends on the database.
-- `sql.rs` writes one nested subquery per plan step. `value()` keeps exact null behavior, and `truth()` writes simpler SQL for places where null and false mean the same. MySQL parameters are positional, so parameters must be pushed in the order in which they appear in the text.
+- `sql.rs` writes one nested subquery per plan step. `value()` keeps exact null behavior, and `truth()` writes simpler SQL for places where null and false mean the same. `sql/sqlite.rs` holds what is special to SQLite: datetimes are integers inside the query, and integer overflow has to be detected with `checked()`. MySQL and SQLite parameters are positional, so parameters must be pushed in the order in which they appear in the text.
 - `Expr::new` in `plan.rs` counts how often a backend repeats each operand. If a backend starts to repeat an operand more often, update the factor there, because it prevents exponentially large SQL.
 - `assist.rs` serves autocomplete and hover. It uses the scopes that the binder records for each operator, even when the query has errors.
 - `catalog.rs` holds the names and documentation of operators and functions. To add a function, add it there and in `Binder::call`.

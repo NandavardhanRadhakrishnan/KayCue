@@ -1,9 +1,14 @@
-//! The SQL backends. Both databases share one writer, because they differ only in how a few
-//! expressions are written.
+//! The SQL backends. All databases share one writer, because they differ only in how some
+//! expressions are written. `sqlite.rs` holds the larger differences of SQLite.
 //!
-//! Each plan step becomes one nested subquery. This keeps the meaning of every step separate,
-//! and the databases merge the subqueries when they optimize. Inner columns are named `c0`,
+//! Each plan step becomes one subquery. This keeps the meaning of every step separate, and the
+//! databases merge the subqueries when they optimize. Postgres and MySQL get nested subqueries.
+//! SQLite gets a chain of common table expressions, because its parser limits nesting. Inner columns are named `c0`,
 //! `c1`, and so on, and user-visible names appear only in the outermost SELECT.
+
+mod sqlite;
+
+use std::collections::BTreeSet;
 
 use crate::datetime::format_datetime;
 use crate::plan::*;
@@ -17,17 +22,20 @@ pub enum Dialect {
     Postgres,
     /// MySQL 8.0.17 or later. Parameters are written `?`.
     MySql,
+    /// SQLite 3.35 or later. Parameters are written `?`.
+    Sqlite,
 }
 
 impl Dialect {
     /// The statement that the application must run once on each connection.
     ///
-    /// Without it, the database converts some datetimes to its local time zone, and
-    /// queries can return wrong results.
+    /// Without it, Postgres and MySQL convert some datetimes to the local time zone, and
+    /// queries can return wrong results. SQLite needs no setup, so its statement does nothing.
     pub fn session_setup(self) -> &'static str {
         match self {
             Dialect::Postgres => "SET TIME ZONE 'UTC'",
             Dialect::MySql => "SET time_zone = '+00:00'",
+            Dialect::Sqlite => "SELECT 1",
         }
     }
 }
@@ -46,63 +54,41 @@ const PLACEHOLDER: &str = "\0";
 struct Writer {
     dialect: Dialect,
     params: Vec<Value>,
+    /// Integer columns that may hold an overflowed value. Only SQLite needs this.
+    unchecked: BTreeSet<ColumnId>,
+    uses_clock: bool,
+}
+
+/// The text of one step, before and after the subquery that it reads.
+struct Part {
+    select: String,
+    select_params: Vec<Value>,
+    rest: String,
+    rest_params: Vec<Value>,
 }
 
 pub(crate) fn generate(plan: &Plan, dialect: Dialect) -> (String, Vec<Value>) {
-    let mut w = Writer { dialect, params: Vec::new() };
-    let mut sql = w.scan(plan);
-    let mut order: Vec<OrderColumn> = Vec::new();
-    // MySQL parameters are positional, so `params` must follow the order of the text. The parts
-    // after a subquery can simply append. A SELECT list comes before its subquery, so its
-    // parameters are collected separately and placed first.
-    for (index, step) in plan.steps.iter().enumerate() {
-        let from = format!("({sql}) AS q{index}");
-        sql = match step {
-            Step::Filter(predicate) => format!("SELECT * FROM {from} WHERE {}", w.truth(predicate)),
-            Step::Compute(columns) => {
-                let inner = std::mem::take(&mut w.params);
-                let list: Vec<_> = columns.iter().map(|(id, e)| format!("{} AS c{id}", w.value(e))).collect();
-                w.params.extend(inner);
-                format!("SELECT q{index}.*, {} FROM {from}", list.join(", "))
-            }
-            Step::Sort(keys) => {
-                let inner = std::mem::take(&mut w.params);
-                let list: Vec<_> =
-                    keys.iter().enumerate().map(|(k, key)| format!("{} AS s{index}_{k}", w.value(&key.expr))).collect();
-                w.params.extend(inner);
-                order = keys
-                    .iter()
-                    .enumerate()
-                    .map(|(k, key)| OrderColumn {
-                        name: format!("s{index}_{k}"),
-                        ty: key.expr.ty,
-                        descending: key.descending,
-                        nulls_first: key.nulls_first,
-                    })
-                    .collect();
-                format!("SELECT q{index}.*, {} FROM {from}", list.join(", "))
-            }
-            Step::Limit(rows) => {
-                let limit = w.limit(*rows);
-                format!("SELECT * FROM {from}{} LIMIT {limit}", w.order_by(&order))
-            }
-            Step::Aggregate { keys, aggregates } => {
-                order.clear();
-                let inner = std::mem::take(&mut w.params);
-                let keys: Vec<_> = keys.iter().map(|id| format!("c{id}")).collect();
-                let mut list = keys.clone();
-                for (id, aggregate) in aggregates {
-                    list.push(format!("{} AS c{id}", w.aggregate(aggregate)));
-                }
-                w.params.extend(inner);
-                let group = if keys.is_empty() { String::new() } else { format!(" GROUP BY {}", keys.join(", ")) };
-                format!("SELECT {} FROM {from}{group}", list.join(", "))
-            }
-        };
+    let mut w = Writer { dialect, params: Vec::new(), unchecked: BTreeSet::new(), uses_clock: false };
+    let scan = w.scan(plan);
+    let mut order = Vec::new();
+    let mut parts: Vec<Part> =
+        plan.steps.iter().enumerate().map(|(index, step)| w.step(index, step, &mut order)).collect();
+    parts.push(w.output(plan, &order));
+    let (sql, params) =
+        if dialect == Dialect::Sqlite { sqlite::chain(scan, parts, w.uses_clock) } else { nest(scan, parts) };
+    (number_placeholders(&sql, dialect), params)
+}
+
+/// Puts each step inside the next one. Parameters are positional in MySQL, so they follow the
+/// order of the text: a step's SELECT list comes before the subquery that it reads.
+fn nest(scan: String, parts: Vec<Part>) -> (String, Vec<Value>) {
+    let mut sql = scan;
+    let mut params = Vec::new();
+    for (index, part) in parts.into_iter().enumerate() {
+        sql = format!("{} FROM ({sql}) AS q{index}{}", part.select, part.rest);
+        params = [part.select_params, params, part.rest_params].concat();
     }
-    let output: Vec<_> = plan.output.iter().map(|c| format!("c{} AS {}", c.id, w.quote(&c.name))).collect();
-    let sql = format!("SELECT {} FROM ({sql}) AS q{}{}", output.join(", "), plan.steps.len(), w.order_by(&order));
-    (number_placeholders(&sql, dialect), w.params)
+    (sql, params)
 }
 
 fn number_placeholders(sql: &str, dialect: Dialect) -> String {
@@ -111,7 +97,7 @@ fn number_placeholders(sql: &str, dialect: Dialect) -> String {
     for (index, part) in parts.enumerate() {
         match dialect {
             Dialect::Postgres => out.push_str(&format!("${}", index + 1)),
-            Dialect::MySql => out.push('?'),
+            Dialect::MySql | Dialect::Sqlite => out.push('?'),
         }
         out.push_str(part);
     }
@@ -123,9 +109,93 @@ impl Writer {
         self.dialect == Dialect::Postgres
     }
 
+    fn step(&mut self, index: usize, step: &Step, order: &mut Vec<OrderColumn>) -> Part {
+        let mut rest_params = Vec::new();
+        let (select, rest) = match step {
+            Step::Filter(predicate) => {
+                let rest = format!(" WHERE {}", self.truth(predicate));
+                rest_params = std::mem::take(&mut self.params);
+                ("SELECT *".into(), rest)
+            }
+            Step::Compute(columns) => {
+                let list: Vec<_> = columns.iter().map(|(id, e)| format!("{} AS c{id}", self.value(e))).collect();
+                for (id, e) in columns {
+                    self.note_overflow(*id, e);
+                }
+                (format!("SELECT q{index}.*, {}", list.join(", ")), String::new())
+            }
+            Step::Sort(keys) => {
+                let name = |k| format!("s{index}_{k}");
+                let list: Vec<_> = keys
+                    .iter()
+                    .enumerate()
+                    .map(|(k, key)| format!("{} AS {}", self.checked(&key.expr), name(k)))
+                    .collect();
+                *order = keys
+                    .iter()
+                    .enumerate()
+                    .map(|(k, key)| OrderColumn {
+                        name: name(k),
+                        ty: key.expr.ty,
+                        descending: key.descending,
+                        nulls_first: key.nulls_first,
+                    })
+                    .collect();
+                (format!("SELECT q{index}.*, {}", list.join(", ")), String::new())
+            }
+            Step::Limit(rows) => {
+                let limit = self.limit(*rows);
+                rest_params = std::mem::take(&mut self.params);
+                ("SELECT *".into(), format!("{} LIMIT {limit}", self.order_by(order)))
+            }
+            Step::Aggregate { keys, aggregates } => {
+                order.clear();
+                let keys: Vec<_> = keys.iter().map(|id| (id, self.checked_column(*id))).collect();
+                let mut list: Vec<_> = keys
+                    .iter()
+                    .map(|(id, key)| if key.starts_with('c') { key.clone() } else { format!("{key} AS c{id}") })
+                    .collect();
+                for (id, aggregate) in aggregates {
+                    list.push(format!("{} AS c{id}", self.aggregate(aggregate)));
+                }
+                self.unchecked.clear();
+                for (id, aggregate) in aggregates {
+                    if let Aggregate::Sum(e) = aggregate {
+                        self.note_overflow(*id, e);
+                    }
+                }
+                let keys: Vec<_> = keys.into_iter().map(|(_, key)| key).collect();
+                let group = if keys.is_empty() { String::new() } else { format!(" GROUP BY {}", keys.join(", ")) };
+                (format!("SELECT {}", list.join(", ")), group)
+            }
+        };
+        Part { select, select_params: std::mem::take(&mut self.params), rest, rest_params }
+    }
+
+    /// The outermost SELECT, which gives the columns their visible names.
+    fn output(&mut self, plan: &Plan, order: &[OrderColumn]) -> Part {
+        let list: Vec<_> = plan
+            .output
+            .iter()
+            .map(|c| {
+                let mut value = self.checked_column(c.id);
+                if self.dialect == Dialect::Sqlite && c.ty == ScalarType::DateTime {
+                    value = sqlite::format_micros(&value);
+                }
+                format!("{value} AS {}", self.quote(&c.name))
+            })
+            .collect();
+        Part {
+            select: format!("SELECT {}", list.join(", ")),
+            select_params: Vec::new(),
+            rest: self.order_by(order),
+            rest_params: Vec::new(),
+        }
+    }
+
     fn quote(&self, name: &str) -> String {
         match self.dialect {
-            Dialect::Postgres => format!("\"{}\"", name.replace('"', "\"\"")),
+            Dialect::Postgres | Dialect::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
             Dialect::MySql => format!("`{}`", name.replace('`', "``")),
         }
     }
@@ -138,6 +208,7 @@ impl Writer {
             .map(|c| {
                 let name = format!("t.{}", self.quote(&c.name));
                 let value = match (self.dialect, c.ty) {
+                    (Dialect::Sqlite, _) => sqlite::scan_column(&name, c.ty),
                     (_, ScalarType::Long) => name,
                     (Dialect::Postgres, ScalarType::Bool) => name,
                     (Dialect::Postgres, ScalarType::Real) => format!("CAST({name} AS double precision)"),
@@ -176,9 +247,9 @@ impl Writer {
         for column in order {
             let name = &column.name;
             let direction = if column.descending { "DESC" } else { "ASC" };
-            if self.is_postgres() {
+            if self.dialect != Dialect::MySql {
                 // Compare text by code point, like KQL, and not by the database's locale.
-                let collate = if column.ty == ScalarType::String { " COLLATE \"C\"" } else { "" };
+                let collate = if self.is_postgres() && column.ty == ScalarType::String { " COLLATE \"C\"" } else { "" };
                 let nulls = if column.nulls_first { "FIRST" } else { "LAST" };
                 keys.push(format!("{name}{collate} {direction} NULLS {nulls}"));
             } else {
@@ -201,12 +272,18 @@ impl Writer {
         match aggregate {
             Aggregate::Count => "COUNT(*)".into(),
             Aggregate::CountIf(e) => format!("COUNT(CASE WHEN {} THEN 1 END)", self.truth(e)),
-            Aggregate::CountDistinct(e) => format!("COUNT(DISTINCT {})", self.value(e)),
+            Aggregate::CountDistinct(e) => format!("COUNT(DISTINCT {})", self.checked(e)),
             Aggregate::Avg(e) => format!("AVG({})", self.value(e)),
-            Aggregate::Min(e) => format!("MIN({})", self.value(e)),
-            Aggregate::Max(e) => format!("MAX({})", self.value(e)),
-            Aggregate::Sum(e) if e.ty == ScalarType::Real => format!("COALESCE(SUM({}), 0)", self.value(e)),
+            Aggregate::Min(e) => format!("MIN({})", self.checked(e)),
+            Aggregate::Max(e) => format!("MAX({})", self.checked(e)),
+            Aggregate::Sum(e) if e.ty == ScalarType::Real => format!(
+                "COALESCE(SUM({}), 0{})",
+                self.value(e),
+                if self.dialect == Dialect::Sqlite { ".0" } else { "" }
+            ),
             Aggregate::Sum(e) if self.is_postgres() => format!("CAST(COALESCE(SUM({}), 0) AS bigint)", self.value(e)),
+            // SQLite reports an error itself if an integer sum overflows.
+            Aggregate::Sum(e) if self.dialect == Dialect::Sqlite => format!("COALESCE(SUM({}), 0)", self.value(e)),
             Aggregate::Sum(e) => {
                 // A MySQL cast silently clamps a sum that is too large. Adding the limit again
                 // in that case makes MySQL report an overflow instead.
@@ -273,13 +350,15 @@ impl Writer {
     fn truth(&mut self, e: &Expr) -> String {
         match &e.kind {
             ExprKind::And(items) if !items.is_empty() => {
-                format!("({})", items.iter().map(|i| self.truth(i)).collect::<Vec<_>>().join(" AND "))
+                let items = items.iter().map(|i| self.truth(i)).collect();
+                self.join(items, "AND")
             }
             ExprKind::Or(items) if !items.is_empty() => {
-                format!("({})", items.iter().map(|i| self.truth(i)).collect::<Vec<_>>().join(" OR "))
+                let items = items.iter().map(|i| self.truth(i)).collect();
+                self.join(items, "OR")
             }
             ExprKind::Equal { left, right, negated } => {
-                let (l, r) = (self.value(left), self.value(right));
+                let (l, r) = (self.checked(left), self.checked(right));
                 if *negated {
                     self.null_safe_equal(&l, &r, true)
                 } else {
@@ -291,17 +370,26 @@ impl Writer {
         }
     }
 
+    fn join(&self, items: Vec<String>, operator: &str) -> String {
+        if self.dialect == Dialect::Sqlite {
+            return sqlite::balance(items, &|l, r| format!("({l} {operator} {r})"));
+        }
+        format!("({})", items.join(&format!(" {operator} ")))
+    }
+
     fn null_safe_equal(&self, l: &str, r: &str, negated: bool) -> String {
         match (self.dialect, negated) {
             (Dialect::Postgres, false) => format!("({l} IS NOT DISTINCT FROM {r})"),
             (Dialect::Postgres, true) => format!("({l} IS DISTINCT FROM {r})"),
             (Dialect::MySql, false) => format!("({l} <=> {r})"),
+            (Dialect::Sqlite, false) => format!("({l} IS {r})"),
+            (Dialect::Sqlite, true) => format!("({l} IS NOT {r})"),
             (Dialect::MySql, true) => format!("(NOT ({l} <=> {r}))"),
         }
     }
 
     fn in_list(&mut self, item: &Expr, list: &[Expr], negated: bool) -> String {
-        let item = self.value(item);
+        let item = self.checked(item);
         let not = if negated { "NOT " } else { "" };
         format!("({item} {not}IN ({}))", self.values(list))
     }
@@ -341,6 +429,11 @@ impl Writer {
 
     /// Writes an expression with exactly the null behavior that the plan defines.
     fn value(&mut self, e: &Expr) -> String {
+        if self.dialect == Dialect::Sqlite {
+            if let Some(sql) = self.sqlite_value(e) {
+                return sql;
+            }
+        }
         let postgres = self.is_postgres();
         match &e.kind {
             ExprKind::Column(id) => format!("c{id}"),
@@ -349,20 +442,22 @@ impl Writer {
             ExprKind::And(items) if items.is_empty() => "(1 = 1)".into(),
             ExprKind::Or(items) if items.is_empty() => "(1 = 0)".into(),
             ExprKind::And(items) => {
-                format!("({})", items.iter().map(|i| self.value(i)).collect::<Vec<_>>().join(" AND "))
+                let items = items.iter().map(|i| self.value(i)).collect();
+                self.join(items, "AND")
             }
             ExprKind::Or(items) => {
-                format!("({})", items.iter().map(|i| self.value(i)).collect::<Vec<_>>().join(" OR "))
+                let items = items.iter().map(|i| self.value(i)).collect();
+                self.join(items, "OR")
             }
             ExprKind::Not(inner) => format!("(NOT {})", self.value(inner)),
             ExprKind::Equal { left, right, negated } => {
                 if left.is_literal() || right.is_literal() {
-                    let (l, r) = (self.value(left), self.value(right));
+                    let (l, r) = (self.checked(left), self.checked(right));
                     return self.null_safe_equal(&l, &r, *negated);
                 }
-                let (l, r) = (self.value(left), self.value(right));
+                let (l, r) = (self.checked(left), self.checked(right));
                 let nulls = format!("{l} IS NULL AND {r} IS NULL");
-                let (l, r) = (self.value(left), self.value(right));
+                let (l, r) = (self.checked(left), self.checked(right));
                 format!("(CASE WHEN {nulls} THEN NULL ELSE {} END)", self.null_safe_equal(&l, &r, *negated))
             }
             ExprKind::In { item, list, negated } => {
@@ -376,10 +471,10 @@ impl Writer {
                     CompareOp::Gt => ">",
                     CompareOp::Ge => ">=",
                 };
-                format!("({} {op} {})", self.value(left), self.value(right))
+                format!("({} {op} {})", self.checked(left), self.checked(right))
             }
             ExprKind::Between { item, low, high } => {
-                format!("({} BETWEEN {} AND {})", self.value(item), self.value(low), self.value(high))
+                format!("({} BETWEEN {} AND {})", self.checked(item), self.checked(low), self.checked(high))
             }
             ExprKind::Text { op: TextOp::Contains, left, right } => {
                 if postgres {
@@ -423,7 +518,7 @@ impl Writer {
                     ArithOp::Add => "+",
                     ArithOp::Sub => "-",
                     ArithOp::Mul => "*",
-                    ArithOp::Div if !postgres && e.ty == ScalarType::Long => "DIV",
+                    ArithOp::Div if self.dialect == Dialect::MySql && e.ty == ScalarType::Long => "DIV",
                     _ => "/",
                 };
                 format!("({l} {symbol} {r})")
@@ -450,11 +545,9 @@ impl Writer {
                 let condition = self.truth(condition);
                 format!("(CASE WHEN {condition} THEN {} ELSE {} END)", self.value(then), self.value(otherwise))
             }
-            ExprKind::Coalesce(items) => format!("COALESCE({})", self.values(items)),
+            ExprKind::Coalesce(items) => call("COALESCE", items.iter().map(|i| self.value(i)).collect()),
             ExprKind::TextLength(inner) => format!("CHAR_LENGTH({})", self.text(inner)),
-            ExprKind::Concat(items) => {
-                format!("CONCAT({})", items.iter().map(|i| self.text(i)).collect::<Vec<_>>().join(", "))
-            }
+            ExprKind::Concat(items) => call("CONCAT", items.iter().map(|i| self.text(i)).collect()),
         }
     }
 
@@ -484,4 +577,21 @@ impl Writer {
 /// Makes MySQL compare text exactly, whatever the character set and collation of the value.
 fn exact_text(value: &str) -> String {
     format!("CONVERT({value} USING utf8mb4) COLLATE utf8mb4_0900_bin")
+}
+
+/// Calls a function whose arguments can be grouped freely. Databases limit how many arguments
+/// one call can have: 100 in Postgres, and 127 in SQLite.
+fn call(function: &str, mut arguments: Vec<String>) -> String {
+    const MAX_ARGUMENTS: usize = 50;
+    while arguments.len() > MAX_ARGUMENTS {
+        arguments = arguments
+            .chunks(MAX_ARGUMENTS)
+            .map(|group| match group {
+                // COALESCE needs at least two arguments in SQLite.
+                [only] => only.clone(),
+                _ => format!("{function}({})", group.join(", ")),
+            })
+            .collect();
+    }
+    format!("{function}({})", arguments.join(", "))
 }

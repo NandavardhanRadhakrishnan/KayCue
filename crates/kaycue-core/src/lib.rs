@@ -30,13 +30,18 @@
 //!   expressions may learn something about hidden rows from query timing, or from errors such
 //!   as an overflow. If users are hostile, also use the database's own row-level security.
 //!
-//! | Type | Postgres | MySQL |
-//! |---|---|---|
-//! | `Bool` | `boolean` | `TINYINT(1)`, `BIT(1)` |
-//! | `Long` | `smallint`, `integer`, `bigint` | signed integer types |
-//! | `Real` | any numeric type, converted to 64-bit floating point | the same |
-//! | `String` | `text`, `varchar`, `char`, with a deterministic collation | any text type |
-//! | `DateTime` | `timestamptz`, or `timestamp` and `date` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC |
+//! | Type | Postgres | MySQL | SQLite |
+//! |---|---|---|---|
+//! | `Bool` | `boolean` | `TINYINT(1)`, `BIT(1)` | `INTEGER` holding 0 or 1 |
+//! | `Long` | `smallint`, `integer`, `bigint` | signed integer types | `INTEGER` |
+//! | `Real` | any numeric type, converted to 64-bit floating point | the same | `REAL`, `NUMERIC` |
+//! | `String` | `text`, `varchar`, `char`, with a deterministic collation | any text type | `TEXT` |
+//! | `DateTime` | `timestamptz`, or `timestamp` and `date` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 |
+//!
+//! SQLite does not enforce column types, so its columns must really hold the declared type. It
+//! returns datetimes as text such as `2024-01-31T10:30:00.000000Z`. A stored datetime that is not
+//! ISO 8601 makes the query fail with "integer overflow", because SQLite has no better way to
+//! report an error.
 //!
 //! # Differences from Kusto
 //!
@@ -44,6 +49,7 @@
 //!   `contains` treat it as an empty string.
 //! - Dividing by zero gives null.
 //! - An integer that overflows 64 bits makes the database report an error.
+//! - A `real` that overflows gives infinity on SQLite, like in Kusto, and an error on the others.
 //! - `dcount()` is exact, and not an estimate.
 //! - Datetimes and timespans have microsecond precision, and not 100 nanoseconds.
 //!
@@ -80,7 +86,7 @@ pub const MAX_QUERY_BYTES: usize = 64 * 1024;
 pub struct ResultColumn {
     /// The column's name.
     pub name: String,
-    /// The column's type. MySQL returns `Bool` columns as 0 or 1.
+    /// The column's type. MySQL and SQLite return `Bool` columns as 0 or 1.
     pub ty: ScalarType,
 }
 

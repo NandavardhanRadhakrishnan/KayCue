@@ -1,6 +1,6 @@
 # KayCue for Node.js
 
-This package lets your application's users query your Postgres or MySQL database in Kusto Query Language (KQL). It translates KQL into parameterized SQL, and your application runs that SQL with its own database driver.
+This package lets your application's users query your Postgres, MySQL, or SQLite database in Kusto Query Language (KQL). It translates KQL into parameterized SQL, and your application runs that SQL with its own database driver.
 
 It is a sample wrapper around the Rust core. The core is compiled to WebAssembly, so the same package works on every operating system that Node.js supports.
 
@@ -55,7 +55,7 @@ const { rows } = await pool.query(sql, params);
 
 ### Set up the connection
 
-Run `kaycue.sessionSetup(dialect)` on every new connection. It sets the time zone to UTC, and without it some date results are wrong. Also set a query timeout, because a valid query can still be slow. [`examples/database.js`](examples/database.js) does both for `pg` and `mysql2`.
+For Postgres and MySQL, run `kaycue.sessionSetup(dialect)` on every new connection. It sets the time zone to UTC, and without it some date results are wrong. SQLite does not need this. Also set a query timeout, because a valid query can still be slow. [`examples/database.js`](examples/database.js) shows the setup for `pg`, `mysql2`, and the SQLite module that is built into Node.js 22.13 and later. That module cannot stop a slow query, and it blocks Node.js while a query runs.
 
 With `mysql2`, use `execute` and not `query`, so that the values are bound and never inserted into the SQL text. Also set `timezone: "Z"`, because `mysql2` otherwise reads datetimes in the server's local time zone.
 
@@ -74,15 +74,17 @@ Treat these rules as one layer of protection. A user may learn something about h
 
 ### Choose column types
 
-| Type | Postgres | MySQL |
-|---|---|---|
-| `bool` | `boolean` | `TINYINT(1)`, `BIT(1)` |
-| `long` | `smallint`, `integer`, `bigint` | signed integer types |
-| `real` | any numeric type | any numeric type |
-| `string` | `text`, `varchar`, `char` | any text type |
-| `datetime` | `timestamptz`, or `timestamp` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC |
+| Type | Postgres | MySQL | SQLite |
+|---|---|---|---|
+| `bool` | `boolean` | `TINYINT(1)`, `BIT(1)` | `INTEGER` holding 0 or 1 |
+| `long` | `smallint`, `integer`, `bigint` | signed integer types | `INTEGER` |
+| `real` | any numeric type | any numeric type | `REAL`, `NUMERIC` |
+| `string` | `text`, `varchar`, `char` | any text type | `TEXT` |
+| `datetime` | `timestamptz`, or `timestamp` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 dates |
 
-On MySQL, comparing `string` and `real` columns cannot use an index. For large tables, use a `long` column in `where`.
+SQLite has no datetime type. KayCue reads text such as `2024-01-31`, `2024-01-31 10:30:00`, and `2024-01-31T10:30:00.5+05:30`, and treats it as UTC if it has no offset. Numbers, such as Unix timestamps, are not supported. If a query reads one, SQLite reports an "integer overflow" error, because it has no other way to report a bad value.
+
+Some comparisons cannot use an index: `string` and `real` columns on MySQL, and `datetime` and `real` columns on SQLite. For large tables, use a `long` column in `where`.
 
 ### Read the results
 
@@ -91,6 +93,7 @@ On MySQL, comparing `string` and `real` columns cannot use an index. For large t
 - `pg` returns `bigint` values as strings, because a JavaScript number cannot hold all of them.
 - `mysql2` returns `bool` values as 0 or 1.
 - Both return datetimes as `Date` objects, which drop everything smaller than a millisecond.
+- SQLite returns datetimes as text such as `2024-01-31T10:30:00.000000Z`, and `bool` values as 0 or 1. The built-in module throws an error for integers that a JavaScript number cannot hold, unless you call `setReadBigInts(true)` on the statement.
 
 ## Support an editor
 
@@ -127,10 +130,16 @@ npm run build
 ```
 
 ```bash
+npm run example
+```
+
+This uses SQLite in memory, so it needs no database server, but it does need Node.js 22.13 or later. To use another database, set `DATABASE_URL`:
+
+```bash
 DATABASE_URL=postgres://user:password@127.0.0.1/database npm run example
 ```
 
-For MySQL, use a `mysql://` address. If the server is on your own machine and does not use TLS, add `?allowPublicKeyRetrieval=true` to the address. Do not use that option over a network.
+For a SQLite file, use an address such as `sqlite:data.db`. For MySQL, use a `mysql://` address. If the server is on your own machine and does not use TLS, add `?allowPublicKeyRetrieval=true` to the address. Do not use that option over a network.
 
 ## Supported KQL
 

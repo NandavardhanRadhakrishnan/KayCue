@@ -1,4 +1,5 @@
-//! Runs each query on Postgres and on MySQL, and requires both to return the expected rows.
+//! Runs each query on Postgres, MySQL, and SQLite, and requires all of them to return the
+//! expected rows. SQLite runs in memory and needs no setup.
 //!
 //! Set KAYCUE_POSTGRES_URL and KAYCUE_MYSQL_URL to databases that the tests can write to.
 
@@ -11,15 +12,15 @@ const TABLE: &str = "kaycue_test_events";
 
 /// The column types and values are chosen to differ from the defaults that queries could
 /// wrongly rely on: 32-bit integers, 32-bit floats, a case-insensitive collation, and nulls.
-fn rows(yes: &str, no: &str) -> String {
+fn rows(yes: &str, no: &str, tenth: &str) -> String {
     format!(
-        "(1, 1, 'Error', '2024-01-01 00:00:00', 1.5, {yes}, 2000000000, 0.1),
-         (1, 2, 'error', '2024-01-01 00:59:59.999999', -2.5, {no}, 2000000000, 0.1),
-         (1, 3, 'ERROR ', '2024-01-01 01:00:00', NULL, NULL, -7, 0.1),
-         (1, 4, '', '2024-02-29 12:00:00', 0, {yes}, 0, 0.1),
+        "(1, 1, 'Error', '2024-01-01 00:00:00', 1.5, {yes}, 2000000000, {tenth}),
+         (1, 2, 'error', '2024-01-01 00:59:59.999999', -2.5, {no}, 2000000000, {tenth}),
+         (1, 3, 'ERROR ', '2024-01-01 01:00:00', NULL, NULL, -7, {tenth}),
+         (1, 4, '', '2024-02-29 12:00:00', 0, {yes}, 0, {tenth}),
          (1, 5, NULL, NULL, 4, {no}, NULL, NULL),
-         (1, NULL, 'É_é%', '1969-12-31 23:59:59', 4, {yes}, 7, 0.1),
-         (2, 6, 'other tenant', '2024-01-01 00:00:00', 100, {yes}, 1, 0.1)"
+         (1, NULL, 'É_é%', '1969-12-31 23:59:59', 4, {yes}, 7, {tenth}),
+         (2, 6, 'other tenant', '2024-01-01 00:00:00', 100, {yes}, 1, {tenth})"
     )
 }
 
@@ -30,6 +31,7 @@ fn env(name: &str) -> String {
 struct Databases {
     postgres: postgres::Client,
     mysql: mysql::Conn,
+    sqlite: rusqlite::Connection,
 }
 
 fn connect() -> Databases {
@@ -45,7 +47,7 @@ fn connect() -> Databases {
         .batch_execute(&format!(
             "CREATE TEMPORARY TABLE {TABLE} (tenant int, id int, name varchar(50), ts timestamp, v numeric(10, 2),
              ok boolean, big int, f real); INSERT INTO {TABLE} VALUES {}",
-            rows("true", "false")
+            rows("true", "false", "0.1")
         ))
         .unwrap();
     mysql
@@ -55,8 +57,18 @@ fn connect() -> Databases {
         ))
         .unwrap();
     // 2 is also true, so the queries must not compare Booleans with 1.
-    mysql.query_drop(format!("INSERT INTO {TABLE} VALUES {}", rows("2", "0"))).unwrap();
-    Databases { postgres, mysql }
+    mysql.query_drop(format!("INSERT INTO {TABLE} VALUES {}", rows("2", "0", "0.1"))).unwrap();
+    let sqlite = rusqlite::Connection::open_in_memory().unwrap();
+    sqlite
+        .execute_batch(&format!(
+            "CREATE TABLE {TABLE} (tenant INTEGER, id INTEGER, name TEXT COLLATE NOCASE, ts TEXT, v NUMERIC,
+             ok BOOLEAN, big INTEGER, f REAL);
+             INSERT INTO {TABLE} VALUES {}",
+            // SQLite has no 32-bit float, so this is the value that one would hold.
+            rows("2", "0", "0.10000000149011612")
+        ))
+        .unwrap();
+    Databases { postgres, mysql, sqlite }
 }
 
 fn show_real(v: f64) -> String {
@@ -100,6 +112,34 @@ impl Databases {
             .collect())
     }
 
+    fn sqlite(&mut self, q: &CompiledQuery) -> Result<Vec<String>, String> {
+        use rusqlite::types::Value as Sql;
+        let params = q.params.iter().map(|p| match p {
+            Value::Bool(_) => panic!("many SQLite drivers cannot bind a Boolean"),
+            Value::Long(v) => Sql::Integer(*v),
+            Value::Real(v) => Sql::Real(*v),
+            Value::String(v) => Sql::Text(v.clone()),
+        });
+        let mut statement = self.sqlite.prepare(&q.sql).map_err(|e| e.to_string())?;
+        let names: Vec<_> = statement.column_names().into_iter().map(str::to_owned).collect();
+        assert_eq!(names, q.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
+        let rows = statement.query_map(rusqlite::params_from_iter(params), |row| {
+            let cells = q.columns.iter().enumerate().map(|(i, column)| {
+                Ok(match (row.get(i)?, column.ty) {
+                    (Sql::Null, _) => "null".to_owned(),
+                    (Sql::Integer(v), ScalarType::Bool) => (v != 0).to_string(),
+                    (Sql::Integer(v), ScalarType::Long | ScalarType::Timespan) => v.to_string(),
+                    (Sql::Real(v), ScalarType::Real) => show_real(v),
+                    (Sql::Text(v), ScalarType::String) => format!("'{v}'"),
+                    (Sql::Text(v), ScalarType::DateTime) => iso_to_micros(&v),
+                    (value, ty) => panic!("unexpected {value:?} for {ty}"),
+                })
+            });
+            Ok(cells.collect::<rusqlite::Result<Vec<_>>>()?.join(" "))
+        });
+        rows.and_then(Iterator::collect).map_err(|e| e.to_string())
+    }
+
     fn mysql(&mut self, q: &CompiledQuery) -> Result<Vec<String>, String> {
         let params: Vec<mysql::Value> = q
             .params
@@ -131,6 +171,14 @@ impl Databases {
         };
         Ok(rows.iter().map(|r| (0..q.columns.len()).map(|i| cell(r, i)).collect::<Vec<_>>().join(" ")).collect())
     }
+}
+
+/// Parses exactly the form that KayCue promises for SQLite, such as `2024-01-31T10:30:00.000000Z`.
+fn iso_to_micros(text: &str) -> String {
+    let n = |range: std::ops::Range<usize>| text[range].parse::<i64>().unwrap();
+    assert_eq!((text.len(), &text[10..11], &text[19..20], &text[26..]), (27, "T", ".", "Z"), "{text}");
+    let seconds = days_from_civil(n(0..4), n(5..7), n(8..10)) * 86400 + n(11..13) * 3600 + n(14..16) * 60 + n(17..19);
+    format!("{}us", seconds * 1_000_000 + n(20..26))
 }
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
@@ -166,8 +214,12 @@ fn expect(cases: &[(&str, &str)]) {
     let mut failures = Vec::new();
     for (query, expected) in cases {
         let compile = |d| translator.compile(query, d).unwrap_or_else(|e| panic!("{query}: {e:?}"));
-        let (pg, my) = (compile(Dialect::Postgres), compile(Dialect::MySql));
-        for (name, sql, result) in [("postgres", &pg.sql, db.postgres(&pg)), ("mysql", &my.sql, db.mysql(&my))] {
+        let (pg, my, lite) = (compile(Dialect::Postgres), compile(Dialect::MySql), compile(Dialect::Sqlite));
+        for (name, sql, result) in [
+            ("postgres", &pg.sql, db.postgres(&pg)),
+            ("mysql", &my.sql, db.mysql(&my)),
+            ("sqlite", &lite.sql, db.sqlite(&lite)),
+        ] {
             let actual = result.map_or_else(|e| format!("error: {e}"), |rows| rows.join("; "));
             if actual != *expected {
                 failures.push(format!("{query}\n  {name}\n  expected {expected}\n  actual   {actual}\n  {sql}"));
@@ -364,11 +416,32 @@ fn overflow_is_an_error_and_not_a_wrong_result() {
         "T | extend x = big * 4000000000 | summarize sum(x)",
         "T | extend x = -big * 4000000000 | summarize sum(x)",
         "T | extend x = big * 9000000000",
-        "T | extend x = v * 1e308 * 1e10",
+        // Each of these uses the overflowed value in a different way.
+        "T | where big * 9000000000 > 0 | count",
+        "T | where id * 9223372036854775807 == 5 | count",
+        "T | where (big * 9000000000) in (1, 2) | count",
+        "T | where big * 9000000000 between (1 .. 2) | count",
+        "T | extend x = big * 9000000000 | extend y = x % 7 | project y",
+        "T | extend x = big * 9000000000 | extend y = x / 1000000000 | project y",
+        "T | extend x = big * 9000000000 | project y = x * 1.0",
+        "T | extend x = iff(ok, big * 9000000000, 0) | project y = bin(x, 10)",
+        "T | extend x = coalesce(big * 9000000000, 1) | summarize max(x)",
+        "T | extend x = big * 9000000000 | summarize dcount(x)",
+        "T | extend x = big * 9000000000 | summarize avg(x)",
+        "T | summarize by x = big * 9000000000 | count",
+        "T | sort by big * 9000000000 | project id",
+        "T | project x = -(big * 0 - 9223372036854775807 - 1)",
     ] {
         assert!(db.postgres(&translator.compile(query, Dialect::Postgres).unwrap()).is_err(), "postgres: {query}");
         assert!(db.mysql(&translator.compile(query, Dialect::MySql).unwrap()).is_err(), "mysql: {query}");
+        let error = db.sqlite(&translator.compile(query, Dialect::Sqlite).unwrap()).unwrap_err();
+        assert!(error.contains("integer overflow"), "sqlite: {query}: {error}");
     }
+    // SQLite follows Kusto here, and the others report an error.
+    let query = "T | where id == 1 | project x = v * 1e308 * 1e10";
+    assert!(db.postgres(&translator.compile(query, Dialect::Postgres).unwrap()).is_err());
+    assert!(db.mysql(&translator.compile(query, Dialect::MySql).unwrap()).is_err());
+    assert_eq!(db.sqlite(&translator.compile(query, Dialect::Sqlite).unwrap()).unwrap(), ["inf"]);
 }
 
 /// Every query in the core's exact-output test must also run.
@@ -394,11 +467,89 @@ fn golden_queries_run() {
             .unwrap_or_else(|e| panic!("{query}: {e}"));
         let mut my =
             db.mysql(&translator.compile(query, Dialect::MySql).unwrap()).unwrap_or_else(|e| panic!("{query}: {e}"));
+        let mut lite =
+            db.sqlite(&translator.compile(query, Dialect::Sqlite).unwrap()).unwrap_or_else(|e| panic!("{query}: {e}"));
         // `take` without a total order may choose different rows.
         if !query.contains("limit") {
             pg.sort();
             my.sort();
+            lite.sort();
             assert_eq!(pg, my, "{query}");
+            assert_eq!(pg, lite, "{query}");
         }
     }
+}
+
+/// The largest queries that KayCue accepts must also be within each database's own limits.
+#[test]
+fn large_queries_run() {
+    let ones = |n: usize, separator: &str| vec!["id == 1"; n].join(separator);
+    let texts = |n: usize| vec!["name"; n].join(", ");
+    let list = (0..3000).map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
+    let sum = format!("id{}", " + 1".repeat(30));
+    expect(&[
+        (&format!("T | where {} | count", ones(1000, " or ")), "1"),
+        (&format!("T | where {} | count", ones(1000, " and ")), "1"),
+        (&format!("T | where id in ({list}) | count"), "5"),
+        (&format!("T | where id == 1 | project n = strlen(strcat({}))", texts(400)), "2000"),
+        (&format!("T | where id == 1 | project n = coalesce({})", texts(351)), "'Error'"),
+        (&format!("T | where id == 1{} | project id", format!(" | extend id = {sum}").repeat(20)), "601"),
+        (&format!("T | where id == 1{} | project id", " | extend id = id + 1".repeat(36)), "37"),
+        (&format!("T | where id == 1{} | project ok", " | extend ok = ok == true".repeat(10)), "true"),
+    ]);
+}
+
+#[test]
+fn sqlite_reads_iso_dates_and_rejects_others() {
+    let schema = Schema::new([Table::new("D").column("ts", ScalarType::DateTime)]).unwrap();
+    let policy = AccessPolicy::new().allow_all_rows("D");
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let compiled = translator.compile("D", Dialect::Sqlite).unwrap();
+    let read = |value: &str| -> Result<Option<String>, String> {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(&format!("CREATE TABLE D (ts); INSERT INTO D VALUES ({value})")).unwrap();
+        db.query_row(&compiled.sql, [], |row| row.get(0)).map_err(|e| e.to_string())
+    };
+    for (value, expected) in [
+        ("'2024-01-31'", "2024-01-31T00:00:00.000000Z"),
+        ("'2024-01-31 10:30'", "2024-01-31T10:30:00.000000Z"),
+        ("'2024-01-31T10:30:00Z'", "2024-01-31T10:30:00.000000Z"),
+        ("'2024-01-31T10:30:00.5+05:30'", "2024-01-31T05:00:00.500000Z"),
+        ("'2024-01-31 23:59:59.999999'", "2024-01-31T23:59:59.999999Z"),
+        ("'1969-12-31T23:59:59.25Z'", "1969-12-31T23:59:59.250000Z"),
+        ("'0001-01-01'", "0001-01-01T00:00:00.000000Z"),
+    ] {
+        assert_eq!(read(value), Ok(Some(expected.to_owned())), "{value}");
+    }
+    assert_eq!(read("NULL"), Ok(None));
+    for value in [
+        "1706697000",
+        "1706697000.5",
+        "'1706697000'",
+        "'31/01/2024'",
+        "'2024-13-01'",
+        "'now'",
+        "''",
+        "'2024-01-31 nonsense'",
+    ] {
+        assert!(read(value).is_err(), "{value}: {:?}", read(value));
+    }
+}
+
+#[test]
+fn sqlite_can_use_indexes() {
+    let schema =
+        Schema::new([Table::new("I").column("id", ScalarType::Long).column("name", ScalarType::String)]).unwrap();
+    let policy = AccessPolicy::new().allow_rows("I", RowFilter::equals("id", 1));
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE I (id INTEGER, name TEXT); CREATE INDEX by_both ON I (id, name)").unwrap();
+    let query = "I | extend x = id + 1 | where name == 'a' | where x > 1 | take 5";
+    let compiled = Translator::new(&schema, &policy).unwrap().compile(query, Dialect::Sqlite).unwrap();
+    let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {}", compiled.sql)).unwrap();
+    let mut rows = statement.raw_query();
+    let mut plan = String::new();
+    while let Some(row) = rows.next().unwrap() {
+        plan.push_str(&row.get::<_, String>(3).unwrap());
+    }
+    assert!(plan.contains("(id=? AND name=?)"), "{plan}");
 }

@@ -1,6 +1,6 @@
 # KayCue
 
-KayCue lets an application give its users a way to query its database in Kusto Query Language (KQL). It translates KQL into parameterized Postgres or MySQL queries, enforces the application's access rules, and provides the data for autocomplete, hover, and error highlighting.
+KayCue lets an application give its users a way to query its database in Kusto Query Language (KQL). It translates KQL into parameterized Postgres, MySQL, or SQLite queries, enforces the application's access rules, and provides the data for autocomplete, hover, and error highlighting.
 
 KayCue never connects to a database. The application runs the queries that it generates.
 
