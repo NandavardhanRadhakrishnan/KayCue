@@ -21,17 +21,17 @@ The repository contains no code yet, so there are no build, lint, or test comman
 7. It does not need to include a query editor.
 8. It must be possible to add MongoDB support later.
 9. An unsupported KQL feature returns a clear error, never a wrong result. If any supported database cannot run a feature correctly, either natively or through emulation, KayCue rejects that feature on every database. For example, a feature that works on Postgres but not on MySQL is rejected on both.
+10. KayCue generates the database query, and the application runs it. KayCue never connects to the database. The application supplies the schema and enforces query timeouts.
+11. It reports errors with their position in the query, and provides hover information.
+12. Values are always passed as bound parameters. Table and column names must match the schema and are always quoted.
+13. The application can add mandatory filters that users cannot remove, such as `tenant_id = 42`. They apply every time a table is read, including inside joins and unions. A table without an access rule is rejected, and the application can hide columns.
+14. The first version supports `where`, `project`, `extend`, `summarize`, `sort`, `top`, `take`, `count`, and `distinct`. `join` and `union` come later.
+15. A new database must support everything KayCue already accepts before it is added, so that existing queries never break.
+16. The core is built first, without any language wrappers.
 
-## Proposed requirements (not yet confirmed)
+## Open decision
 
-The project owner has not explicitly confirmed these. Check with them before building something that is expensive to reverse on top of one, and move each item to the list above once it is confirmed.
-
-1. The core is written once, in Rust, with a thin wrapper for each language.
-2. KayCue generates the database query, and the application runs it. KayCue never connects to the database.
-3. It reports errors with their position in the query, and provides hover information.
-4. User values are never inserted directly into the SQL text, which prevents injection.
-5. The application can add mandatory filters that users cannot remove, such as `tenant_id = 42`.
-6. The first version supports Postgres and MySQL, with wrappers for Java and Node.js.
+The core's implementation language is not decided. Rust is proposed, and the project owner is comparing it with C and C++. Do not write core code until they choose.
 
 ## What the requirements imply for the design
 
