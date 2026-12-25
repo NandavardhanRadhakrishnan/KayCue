@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/kaycue-core", "crates/kaycue-db-tests"]
+# The database tests need running servers, so plain `cargo test` leaves them out.
+default-members = ["crates/kaycue-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+# Debug and release builds must behave the same way on overflow.
+[profile.release]
+overflow-checks = true
+
+# Unoptimized code uses several times more stack, which would make the stack test meaningless.
+[profile.dev]
+opt-level = 1

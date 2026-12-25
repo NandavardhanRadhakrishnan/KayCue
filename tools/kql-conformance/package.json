@@ -1,0 +1,6 @@
+{
+  "name": "kql-conformance",
+  "private": true,
+  "scripts": { "test": "node check.js" },
+  "dependencies": { "@kusto/language-service-next": "12.4.1" }
+}

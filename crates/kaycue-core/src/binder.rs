@@ -1,0 +1,874 @@
+//! Resolves names, applies the access policy, checks types, and builds the plan.
+
+use std::collections::BTreeSet;
+
+use crate::ast::{self, BinaryOp, Literal, NamedExpr, OpKind, TextOp};
+use crate::catalog;
+use crate::diagnostic::{Diagnostic, DiagnosticCode, Span};
+use crate::plan::*;
+use crate::schema::{check_column_name, AccessPolicy, ConfigError, RowFilter, Schema, Table};
+use crate::types::{ScalarType, Value};
+
+/// MySQL allows about 60 nested subqueries, and each step needs one.
+const MAX_STEPS: usize = 40;
+/// Keeps the generated text small and the parameter count under the databases' limit of 65,535.
+const MAX_COST: u64 = 20_000;
+
+#[derive(Debug, Clone)]
+pub(crate) struct ScopeColumn {
+    pub name: String,
+    pub ty: ScalarType,
+    pub id: ColumnId,
+}
+
+/// The columns that are visible at one point in the pipeline.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Scope {
+    pub columns: Vec<ScopeColumn>,
+    /// An earlier error makes this list unreliable, so unknown columns are not reported.
+    pub uncertain: bool,
+}
+
+impl Scope {
+    pub fn find(&self, name: &str) -> Option<&ScopeColumn> {
+        self.columns.iter().find(|c| c.name == name)
+    }
+}
+
+pub(crate) struct Bound {
+    /// Present only if there were no errors.
+    pub plan: Option<Plan>,
+    pub diagnostics: Vec<Diagnostic>,
+    /// The scope before each operator, followed by the scope at the end.
+    pub scopes: Vec<Scope>,
+}
+
+/// The error was already reported.
+struct Reported;
+type Bind<T> = Result<T, Reported>;
+
+/// The tables that the policy allows, with hidden columns removed, for showing to the user.
+pub(crate) fn visible_tables<'a>(schema: &'a Schema, policy: &'a AccessPolicy) -> impl Iterator<Item = &'a Table> {
+    schema.tables.values().filter(|t| policy.rules.contains_key(&t.name))
+}
+
+/// Checks that every rule matches the schema, so that a typo cannot weaken the policy.
+pub(crate) fn check_policy(schema: &Schema, policy: &AccessPolicy) -> Result<(), ConfigError> {
+    for name in policy.rules.keys().chain(policy.hidden.keys()) {
+        if !schema.tables.contains_key(name) {
+            return Err(ConfigError(format!("The access policy names an unknown table '{name}'.")));
+        }
+    }
+    for (name, columns) in &policy.hidden {
+        if !policy.rules.contains_key(name) {
+            return Err(ConfigError(format!(
+                "The access policy hides columns of '{name}' but does not allow the table."
+            )));
+        }
+        for column in columns {
+            if !schema.tables[name].columns.iter().any(|(c, _)| c == column) {
+                return Err(ConfigError(format!("The access policy hides an unknown column '{column}' in '{name}'.")));
+            }
+        }
+        if columns.len() == schema.tables[name].columns.len() {
+            return Err(ConfigError(format!("The access policy hides every column of '{name}'.")));
+        }
+    }
+    for (name, filter) in &policy.rules {
+        if let Some(filter) = filter {
+            let filter = policy_filter(filter, &schema.tables[name])?;
+            if filter.cost > MAX_COST / 2 {
+                return Err(ConfigError(format!("The row filter for '{name}' has too many values.")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Scan columns are numbered in schema order, so a column's id is its position in the table.
+fn policy_filter(filter: &RowFilter, table: &Table) -> Result<Expr, ConfigError> {
+    let column = |name: &String| {
+        let position = table.columns.iter().position(|(c, _)| c == name);
+        let id = position
+            .ok_or_else(|| ConfigError(format!("A row filter uses an unknown column '{name}' in '{}'.", table.name)))?;
+        Ok(Box::new(Expr::new(ExprKind::Column(id), table.columns[id].1)))
+    };
+    let literal = |value: &Value, ty: ScalarType, name: &str| {
+        let literal = match (value, ty) {
+            (Value::Bool(v), ScalarType::Bool) => Literal::Bool(*v),
+            (Value::Long(v), ScalarType::Long) => Literal::Long(*v),
+            (Value::Real(v), ScalarType::Real) if v.is_finite() => Literal::Real(*v),
+            (Value::String(v), ScalarType::String) if !v.contains('\0') => Literal::String(v.clone()),
+            _ => {
+                return Err(ConfigError(format!(
+                    "The row filter value for '{name}' in '{}' is not a valid {ty}.",
+                    table.name
+                )))
+            }
+        };
+        Ok(Expr::literal(literal))
+    };
+    let kind = match filter {
+        RowFilter::Equals(name, value) => {
+            let left = column(name)?;
+            let right = Box::new(literal(value, left.ty, name)?);
+            ExprKind::Equal { left, right, negated: false }
+        }
+        RowFilter::In(name, values) => {
+            let item = column(name)?;
+            let list = values.iter().map(|v| literal(v, item.ty, name)).collect::<Result<Vec<_>, _>>()?;
+            if list.is_empty() {
+                ExprKind::Or(Vec::new())
+            } else {
+                ExprKind::In { item, list, negated: false }
+            }
+        }
+        RowFilter::All(filters) => {
+            ExprKind::And(filters.iter().map(|f| policy_filter(f, table)).collect::<Result<_, _>>()?)
+        }
+    };
+    Ok(Expr::new(kind, ScalarType::Bool))
+}
+
+/// `max_rows` is the application's limit on the result, applied after the whole query.
+pub(crate) fn bind(
+    query: &ast::Query,
+    schema: &Schema,
+    policy: &AccessPolicy,
+    max_rows: Option<i64>,
+) -> Result<Bound, ConfigError> {
+    let mut binder = Binder {
+        diagnostics: Vec::new(),
+        scope: Scope { columns: Vec::new(), uncertain: true },
+        column_costs: Vec::new(),
+        steps: Vec::new(),
+        total_cost: 0,
+        aggregates: None,
+    };
+    let mut source = Vec::new();
+    let mut scan = Vec::new();
+    if let Some(name) = &query.table {
+        let table = schema.tables.get(&name.name).filter(|_| policy.rules.contains_key(&name.name));
+        if let Some(table) = table {
+            source.clone_from(&table.source);
+            let hidden = policy.hidden.get(&table.name);
+            for (id, (column, ty)) in table.columns.iter().enumerate() {
+                scan.push(ScanColumn { id, name: column.clone(), ty: *ty });
+                binder.column_costs.push(1);
+                if !hidden.is_some_and(|h| h.contains(column)) {
+                    binder.scope.columns.push(ScopeColumn { name: column.clone(), ty: *ty, id });
+                }
+            }
+            binder.scope.uncertain = false;
+            if let Some(filter) = &policy.rules[&table.name] {
+                let filter = policy_filter(filter, table)?;
+                let _ = binder.charge(name.span, &filter);
+                binder.steps.push(Step::Filter(filter));
+            }
+        } else {
+            // The same message covers a missing table and a forbidden one, so that the
+            // error does not reveal which tables exist.
+            let hint = catalog::did_you_mean(&name.name, visible_tables(schema, policy).map(|t| t.name.as_str()));
+            let message = format!("The table '{}' does not exist, or you cannot access it.{hint}", name.name);
+            binder.report(name.span, DiagnosticCode::UnknownTable, message);
+        }
+    }
+    let mut scopes = vec![binder.scope.clone()];
+    for op in &query.ops {
+        if binder.operator(&op.kind).is_err() {
+            binder.aggregates = None;
+            let keeps_columns = matches!(
+                op.kind,
+                OpKind::Where(_)
+                    | OpKind::Sort(_)
+                    | OpKind::Top { .. }
+                    | OpKind::Take(_)
+                    | OpKind::Error { changes_columns: false }
+            );
+            binder.scope.uncertain |= !keeps_columns;
+        }
+        scopes.push(binder.scope.clone());
+        if binder.steps.len() > MAX_STEPS {
+            binder.report(op.span, DiagnosticCode::LimitExceeded, "This query has too many operators.");
+            break;
+        }
+    }
+    scopes.resize(query.ops.len() + 1, binder.scope.clone());
+    if let Some(rows) = max_rows {
+        binder.steps.push(Step::Limit(rows));
+    }
+    let output =
+        binder.scope.columns.iter().map(|c| OutputColumn { name: c.name.clone(), id: c.id, ty: c.ty }).collect();
+    let plan = Plan { source, scan, steps: binder.steps, output };
+    let complete = binder.diagnostics.is_empty() && !binder.scope.uncertain;
+    Ok(Bound { plan: complete.then_some(plan), diagnostics: binder.diagnostics, scopes })
+}
+
+struct Binder {
+    diagnostics: Vec<Diagnostic>,
+    scope: Scope,
+    /// The cost of computing each column, indexed by id.
+    column_costs: Vec<u64>,
+    steps: Vec<Step>,
+    total_cost: u64,
+    /// Present while binding `summarize` expressions, outside any aggregate call.
+    aggregates: Option<Vec<(ColumnId, Aggregate)>>,
+}
+
+fn boxed(expr: Expr) -> Box<Expr> {
+    Box::new(expr)
+}
+
+fn to_real(expr: Expr) -> Expr {
+    match expr.kind {
+        _ if expr.ty == ScalarType::Real => expr,
+        // Rust's conversion rounds the same way on every platform.
+        ExprKind::Literal(Literal::Long(v)) => Expr::literal(Literal::Real(v as f64)),
+        _ => Expr::new(ExprKind::ToReal(boxed(expr)), ScalarType::Real),
+    }
+}
+
+/// Makes the two sides the same type, converting `long` to `real` if they are mixed.
+fn unify(left: Expr, right: Expr) -> (Expr, Expr) {
+    if left.ty != right.ty && left.ty.is_numeric() && right.ty.is_numeric() {
+        (to_real(left), to_real(right))
+    } else {
+        (left, right)
+    }
+}
+
+/// Folds the case of `text` for comparison with `others`.
+fn fold_case(text: Expr, others: &[&Expr]) -> Expr {
+    if let ExprKind::Literal(Literal::String(s)) = &text.kind {
+        return Expr::literal(Literal::String(s.to_ascii_lowercase()));
+    }
+    // Only letters that the other side contains can change the result.
+    let mut letters = BTreeSet::new();
+    for other in others {
+        match &other.kind {
+            ExprKind::Literal(Literal::String(s)) => {
+                letters.extend(s.chars().filter(char::is_ascii_alphabetic).map(|c| c.to_ascii_uppercase()));
+            }
+            _ => letters.extend('A'..='Z'),
+        }
+    }
+    if letters.is_empty() {
+        return text;
+    }
+    Expr::new(ExprKind::FoldCase { text: boxed(text), letters: letters.into_iter().collect() }, ScalarType::String)
+}
+
+impl Binder {
+    fn report(&mut self, span: Span, code: DiagnosticCode, message: impl Into<String>) {
+        self.diagnostics.push(Diagnostic::new(code, span, message));
+    }
+
+    fn fail<T>(&mut self, span: Span, code: DiagnosticCode, message: impl Into<String>) -> Bind<T> {
+        self.report(span, code, message);
+        Err(Reported)
+    }
+
+    fn mismatch<T>(&mut self, span: Span, message: impl Into<String>) -> Bind<T> {
+        self.fail(span, DiagnosticCode::TypeMismatch, message)
+    }
+
+    fn charge(&mut self, span: Span, expr: &Expr) -> Bind<()> {
+        self.total_cost = self.total_cost.saturating_add(expr.cost);
+        if self.total_cost > MAX_COST {
+            return self.too_complex(span);
+        }
+        Ok(())
+    }
+
+    fn too_complex<T>(&mut self, span: Span) -> Bind<T> {
+        self.fail(span, DiagnosticCode::LimitExceeded, "This query is too complex.")
+    }
+
+    fn new_column(&mut self, cost: u64) -> ColumnId {
+        self.column_costs.push(cost);
+        self.column_costs.len() - 1
+    }
+
+    /// Returns the column that holds an expression, adding it to `computed` if it is new.
+    fn column_for(&mut self, expr: Expr, computed: &mut Vec<(ColumnId, Expr)>) -> ColumnId {
+        if let ExprKind::Column(id) = expr.kind {
+            return id;
+        }
+        let id = self.new_column(expr.cost);
+        computed.push((id, expr));
+        id
+    }
+
+    fn operator(&mut self, op: &OpKind) -> Bind<()> {
+        match op {
+            OpKind::Error { .. } => return Err(Reported),
+            OpKind::Where(predicate) => {
+                let predicate = self.condition(predicate)?;
+                self.steps.push(Step::Filter(predicate));
+            }
+            OpKind::Project(items) => {
+                let columns = self.compute(items)?;
+                self.scope.columns = columns;
+            }
+            OpKind::Extend(items) => {
+                for new in self.compute(items)? {
+                    match self.scope.columns.iter_mut().find(|c| c.name == new.name) {
+                        Some(existing) => *existing = new,
+                        None => self.scope.columns.push(new),
+                    }
+                }
+            }
+            OpKind::Summarize { aggregates, by } => self.summarize(aggregates, by)?,
+            OpKind::Count => {
+                let id = self.new_column(1);
+                self.steps.push(Step::Aggregate { keys: Vec::new(), aggregates: vec![(id, Aggregate::Count)] });
+                self.scope.columns = vec![ScopeColumn { name: "Count".into(), ty: ScalarType::Long, id }];
+            }
+            OpKind::Distinct(names) => {
+                if let Some(names) = names {
+                    let mut columns: Vec<ScopeColumn> = Vec::new();
+                    for name in names {
+                        let column = self.column(&name.name, name.span)?;
+                        self.check_new_name(&column.name, name.span, &columns)?;
+                        columns.push(column);
+                    }
+                    self.scope.columns = columns;
+                }
+                let keys = self.scope.columns.iter().map(|c| c.id).collect();
+                self.aggregate(keys, Vec::new());
+            }
+            OpKind::Sort(keys) => {
+                let keys = keys.iter().map(|k| self.sort_key(k)).collect::<Bind<Vec<_>>>()?;
+                self.steps.push(Step::Sort(keys));
+            }
+            OpKind::Top { count, key } => {
+                let count = self.row_count(count)?;
+                let key = self.sort_key(key)?;
+                self.steps.push(Step::Sort(vec![key]));
+                self.steps.push(Step::Limit(count));
+            }
+            OpKind::Take(count) => {
+                let count = self.row_count(count)?;
+                self.steps.push(Step::Limit(count));
+            }
+        }
+        Ok(())
+    }
+
+    fn aggregate(&mut self, mut keys: Vec<ColumnId>, aggregates: Vec<(ColumnId, Aggregate)>) {
+        keys.sort_unstable();
+        keys.dedup();
+        // Grouping computes each column once, so later uses are cheap.
+        for key in &keys {
+            self.column_costs[*key] = 1;
+        }
+        self.steps.push(Step::Aggregate { keys, aggregates });
+    }
+
+    fn condition(&mut self, expr: &ast::Expr) -> Bind<Expr> {
+        let bound = self.checked(expr)?;
+        if bound.ty != ScalarType::Bool {
+            return self.mismatch(expr.span, format!("Expected a condition, but this is a {}.", bound.ty));
+        }
+        Ok(bound)
+    }
+
+    /// Binds a whole expression and counts it toward the size limit.
+    fn checked(&mut self, expr: &ast::Expr) -> Bind<Expr> {
+        let bound = self.expr(expr)?;
+        self.charge(expr.span, &bound)?;
+        Ok(bound)
+    }
+
+    fn sort_key(&mut self, key: &ast::SortKey) -> Bind<SortKey> {
+        let expr = self.checked(&key.expr)?;
+        if expr.is_literal() {
+            return self.fail(
+                key.expr.span,
+                DiagnosticCode::InvalidValue,
+                "Sorting by a constant has no effect. Use a column.",
+            );
+        }
+        Ok(SortKey { expr, descending: key.descending, nulls_first: key.nulls_first })
+    }
+
+    fn row_count(&mut self, expr: &ast::Expr) -> Bind<i64> {
+        match expr.kind {
+            ast::ExprKind::Literal(Literal::Long(v)) if v >= 0 => Ok(v),
+            _ => self.fail(
+                expr.span,
+                DiagnosticCode::InvalidValue,
+                "The number of rows must be a whole number, such as 10.",
+            ),
+        }
+    }
+
+    fn check_new_name(&mut self, name: &str, span: Span, columns: &[ScopeColumn]) -> Bind<()> {
+        if let Err(message) = check_column_name(name) {
+            return self.fail(span, DiagnosticCode::InvalidName, message);
+        }
+        if columns.iter().any(|c| c.name == name) {
+            return self.fail(
+                span,
+                DiagnosticCode::InvalidName,
+                format!("The column '{name}' is already defined here."),
+            );
+        }
+        Ok(())
+    }
+
+    fn output_name(&mut self, item: &NamedExpr, taken: &[ScopeColumn]) -> Bind<String> {
+        if let Some(name) = &item.name {
+            self.check_new_name(&name.name, name.span, taken)?;
+            return Ok(name.name.clone());
+        }
+        let span = item.expr.span;
+        match &item.expr.kind {
+            ast::ExprKind::Name(name) => {
+                self.check_new_name(name, span, taken)?;
+                return Ok(name.clone());
+            }
+            ast::ExprKind::Call { name, args } => {
+                let first = args.first().map(|a| match &a.kind {
+                    ast::ExprKind::Name(column) => column.as_str(),
+                    _ => "",
+                });
+                if name.name == "bin" && first.is_some_and(|f| !f.is_empty()) {
+                    let column = first.unwrap_or_default();
+                    self.check_new_name(column, span, taken)?;
+                    return Ok(column.to_owned());
+                }
+                if self.aggregates.is_some() && catalog::find(catalog::AGGREGATES, &name.name).is_some() {
+                    // KQL names these sum_x and count_, and numbers any duplicates.
+                    let base = format!("{}_{}", name.name, first.unwrap_or_default());
+                    let mut candidate = base.clone();
+                    let mut number = 0;
+                    while taken.iter().any(|c| c.name == candidate) {
+                        number += 1;
+                        candidate = format!("{base}{number}");
+                    }
+                    self.check_new_name(&candidate, span, taken)?;
+                    return Ok(candidate);
+                }
+            }
+            _ => {}
+        }
+        self.fail(span, DiagnosticCode::InvalidName, "Give this expression a name, such as 'x = ...'.")
+    }
+
+    /// Binds the items of `project`, `extend`, or `by`, and adds a step for the computed ones.
+    fn compute(&mut self, items: &[NamedExpr]) -> Bind<Vec<ScopeColumn>> {
+        let mut columns = Vec::new();
+        let mut computed = Vec::new();
+        for item in items {
+            let expr = self.checked(&item.expr)?;
+            let name = self.output_name(item, &columns)?;
+            let ty = expr.ty;
+            let id = self.column_for(expr, &mut computed);
+            columns.push(ScopeColumn { name, ty, id });
+        }
+        if !computed.is_empty() {
+            self.steps.push(Step::Compute(computed));
+        }
+        Ok(columns)
+    }
+
+    fn summarize(&mut self, items: &[NamedExpr], by: &[NamedExpr]) -> Bind<()> {
+        let mut columns = self.compute(by)?;
+        let keys = columns.iter().map(|c| c.id).collect();
+        self.aggregates = Some(Vec::new());
+        let mut computed = Vec::new();
+        for item in items {
+            let expr = self.checked(&item.expr)?;
+            let name = self.output_name(item, &columns)?;
+            let ty = expr.ty;
+            let id = self.column_for(expr, &mut computed);
+            columns.push(ScopeColumn { name, ty, id });
+        }
+        let aggregates = self.aggregates.take().unwrap_or_default();
+        self.aggregate(keys, aggregates);
+        if !computed.is_empty() {
+            self.steps.push(Step::Compute(computed));
+        }
+        self.scope.columns = columns;
+        Ok(())
+    }
+
+    fn column(&mut self, name: &str, span: Span) -> Bind<ScopeColumn> {
+        if let Some(column) = self.scope.find(name) {
+            return Ok(column.clone());
+        }
+        if self.scope.uncertain {
+            return Err(Reported);
+        }
+        let hint = catalog::did_you_mean(name, self.scope.columns.iter().map(|c| c.name.as_str()));
+        self.fail(span, DiagnosticCode::UnknownColumn, format!("There is no column named '{name}' here.{hint}"))
+    }
+
+    fn expr(&mut self, expr: &ast::Expr) -> Bind<Expr> {
+        let bound = self.expr_unchecked(expr)?;
+        // Checking at every level also bounds the work of copying an operand.
+        if bound.cost > MAX_COST {
+            return self.too_complex(expr.span);
+        }
+        Ok(bound)
+    }
+
+    fn text(&mut self, expr: &ast::Expr) -> Bind<Expr> {
+        let bound = self.expr(expr)?;
+        if bound.ty != ScalarType::String {
+            return self.mismatch(expr.span, format!("Expected a string, but this is a {}.", bound.ty));
+        }
+        Ok(bound)
+    }
+
+    fn expr_unchecked(&mut self, expr: &ast::Expr) -> Bind<Expr> {
+        use ScalarType::{Bool, DateTime, Long, Real, String as Text, Timespan};
+        let span = expr.span;
+        let (kind, ty) = match &expr.kind {
+            ast::ExprKind::Name(name) => {
+                let column = self.column(name, span)?;
+                if self.aggregates.is_some() {
+                    let message = format!("Use '{name}' inside an aggregate such as max(), or add it after 'by'.");
+                    return self.fail(span, DiagnosticCode::TypeMismatch, message);
+                }
+                let cost = self.column_costs[column.id];
+                return Ok(Expr { kind: ExprKind::Column(column.id), ty: column.ty, cost });
+            }
+            ast::ExprKind::Literal(literal) => return Ok(Expr::literal(literal.clone())),
+            ast::ExprKind::And(items) | ast::ExprKind::Or(items) => {
+                let mut bound = Vec::new();
+                for item in items {
+                    let e = self.expr(item)?;
+                    if e.ty != Bool {
+                        return self.mismatch(item.span, format!("Expected a condition, but this is a {}.", e.ty));
+                    }
+                    bound.push(e);
+                }
+                let is_and = matches!(expr.kind, ast::ExprKind::And(_));
+                (if is_and { ExprKind::And(bound) } else { ExprKind::Or(bound) }, Bool)
+            }
+            ast::ExprKind::Negate(operand) => {
+                let e = self.expr(operand)?;
+                if !matches!(e.ty, Long | Real | Timespan) {
+                    return self.mismatch(span, format!("'-' does not work on a {}.", e.ty));
+                }
+                let ty = e.ty;
+                (ExprKind::Negate(boxed(e)), ty)
+            }
+            ast::ExprKind::Binary { op, left, right } => {
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                return self.binary(*op, left, right, span);
+            }
+            ast::ExprKind::Text { op, ignore_case, negated, left, right } => {
+                let mut l = self.text(left)?;
+                let mut r = self.text(right)?;
+                if *ignore_case {
+                    (l, r) = (fold_case(l.clone(), &[&r]), fold_case(r, &[&l]));
+                }
+                let found = ExprKind::Text { op: *op as TextOp, left: boxed(l), right: boxed(r) };
+                if !negated {
+                    (found, Bool)
+                } else {
+                    (ExprKind::Not(boxed(Expr::new(found, Bool))), Bool)
+                }
+            }
+            ast::ExprKind::In { ignore_case, negated, item, list } => {
+                let mut item_expr = self.expr(item)?;
+                let mut bound = Vec::new();
+                for value in list {
+                    let e = self.expr(value)?;
+                    if !e.is_literal() {
+                        return self.fail(
+                            value.span,
+                            DiagnosticCode::Unsupported,
+                            "The list can contain only literal values.",
+                        );
+                    }
+                    if e.ty != item_expr.ty && !(e.ty.is_numeric() && item_expr.ty.is_numeric()) {
+                        let message = format!("This is a {}, but the left side is a {}.", e.ty, item_expr.ty);
+                        return self.mismatch(value.span, message);
+                    }
+                    bound.push(e);
+                }
+                if item_expr.ty != Text && *ignore_case {
+                    return self.mismatch(item.span, format!("Expected a string, but this is a {}.", item_expr.ty));
+                }
+                if *ignore_case {
+                    item_expr = fold_case(item_expr, &bound.iter().collect::<Vec<_>>());
+                    bound = bound.into_iter().map(|e| fold_case(e, &[])).collect();
+                }
+                if item_expr.ty == Real || bound.iter().any(|e| e.ty == Real) {
+                    item_expr = to_real(item_expr);
+                    bound = bound.into_iter().map(to_real).collect();
+                }
+                (ExprKind::In { item: boxed(item_expr), list: bound, negated: *negated }, Bool)
+            }
+            ast::ExprKind::Between { negated, item, low, high } => {
+                let (mut i, mut l, mut h) = (self.expr(item)?, self.expr(low)?, self.expr(high)?);
+                if i.ty == DateTime && l.ty == DateTime && h.ty == Timespan {
+                    // `start .. 1h` means the hour after `start`.
+                    h = Expr::new(ExprKind::AddTime { time: boxed(l.clone()), span: boxed(h) }, DateTime);
+                }
+                if [i.ty, l.ty, h.ty].iter().all(|t| t.is_numeric()) && [i.ty, l.ty, h.ty].contains(&Real) {
+                    (i, l, h) = (to_real(i), to_real(l), to_real(h));
+                }
+                if !matches!(i.ty, Long | Real | DateTime | Timespan) || i.ty != l.ty || i.ty != h.ty {
+                    let message =
+                        format!("'between' cannot compare a {} with a range from {} to {}.", i.ty, l.ty, h.ty);
+                    return self.mismatch(span, message);
+                }
+                let inside = ExprKind::Between { item: boxed(i), low: boxed(l), high: boxed(h) };
+                if !negated {
+                    (inside, Bool)
+                } else {
+                    (ExprKind::Not(boxed(Expr::new(inside, Bool))), Bool)
+                }
+            }
+            ast::ExprKind::Call { name, args } => return self.call(name, args, span),
+        };
+        Ok(Expr::new(kind, ty))
+    }
+
+    fn binary(&mut self, op: BinaryOp, left: Expr, right: Expr, span: Span) -> Bind<Expr> {
+        use BinaryOp as B;
+        use ScalarType::{Bool, DateTime, Long, Real, String as Text, Timespan};
+        let types = (left.ty, right.ty);
+        let (left, right) = unify(left, right);
+        let same = left.ty == right.ty;
+        let compare = match op {
+            B::Lt => Some(CompareOp::Lt),
+            B::Le => Some(CompareOp::Le),
+            B::Gt => Some(CompareOp::Gt),
+            B::Ge => Some(CompareOp::Ge),
+            _ => None,
+        };
+        let arith = match op {
+            B::Add => Some((ArithOp::Add, "+")),
+            B::Sub => Some((ArithOp::Sub, "-")),
+            B::Mul => Some((ArithOp::Mul, "*")),
+            B::Div => Some((ArithOp::Div, "/")),
+            B::Mod => Some((ArithOp::Mod, "%")),
+            _ => None,
+        };
+        if let Some(op) = compare {
+            if !same || !matches!(left.ty, Long | Real | DateTime | Timespan) {
+                return self.mismatch(span, format!("Cannot compare the order of a {} and a {}.", types.0, types.1));
+            }
+            return Ok(Expr::new(ExprKind::Compare { op, left: boxed(left), right: boxed(right) }, Bool));
+        }
+        let Some((op, symbol)) = arith else {
+            let ignore_case = matches!(op, B::EqIgnoreCase | B::NeIgnoreCase);
+            if !same || (ignore_case && left.ty != Text) {
+                let message = format!("Cannot test whether a {} equals a {} here.", types.0, types.1);
+                return self.mismatch(span, message);
+            }
+            let (left, right) = if ignore_case {
+                (fold_case(left.clone(), &[&right]), fold_case(right, &[&left]))
+            } else {
+                (left, right)
+            };
+            let negated = matches!(op, B::Ne | B::NeIgnoreCase);
+            return Ok(Expr::new(ExprKind::Equal { left: boxed(left), right: boxed(right), negated }, Bool));
+        };
+        let ty = left.ty;
+        let kind = match (op, left.ty, right.ty) {
+            (ArithOp::Mod, Long, Long) => ExprKind::Arith { op, left: boxed(left), right: boxed(right) },
+            (ArithOp::Mod, Real, Real) => {
+                return self.fail(
+                    span,
+                    DiagnosticCode::Unsupported,
+                    "'%' works only on whole numbers, because Postgres has no real remainder.",
+                );
+            }
+            (_, Long, Long) | (_, Real, Real) => ExprKind::Arith { op, left: boxed(left), right: boxed(right) },
+            (ArithOp::Add | ArithOp::Sub, Timespan, Timespan) => {
+                ExprKind::Arith { op, left: boxed(left), right: boxed(right) }
+            }
+            (ArithOp::Add, DateTime, Timespan) => ExprKind::AddTime { time: boxed(left), span: boxed(right) },
+            (ArithOp::Sub, DateTime, Timespan) => {
+                let negative = Expr::new(ExprKind::Negate(boxed(right)), Timespan);
+                ExprKind::AddTime { time: boxed(left), span: boxed(negative) }
+            }
+            (ArithOp::Sub, DateTime, DateTime) => {
+                let kind = ExprKind::TimeBetween { left: boxed(left), right: boxed(right) };
+                return Ok(Expr::new(kind, Timespan));
+            }
+            _ => return self.mismatch(span, format!("'{symbol}' does not work on a {} and a {}.", types.0, types.1)),
+        };
+        Ok(Expr::new(kind, ty))
+    }
+
+    fn arguments<const N: usize>(&mut self, name: &ast::Ident, args: &[ast::Expr], span: Span) -> Bind<[Expr; N]> {
+        let bound = args.iter().map(|a| self.expr(a)).collect::<Bind<Vec<_>>>()?;
+        let count = bound.len();
+        match bound.try_into() {
+            Ok(array) => Ok(array),
+            Err(_) => {
+                let plural = if N == 1 { "" } else { "s" };
+                self.fail(
+                    span,
+                    DiagnosticCode::Syntax,
+                    format!("{}() takes {N} argument{plural}, but got {count}.", name.name),
+                )
+            }
+        }
+    }
+
+    fn call(&mut self, name: &ast::Ident, args: &[ast::Expr], span: Span) -> Bind<Expr> {
+        use ScalarType::{Bool, DateTime, Long, Real, String as Text, Timespan};
+        if catalog::find(catalog::AGGREGATES, &name.name).is_some() {
+            let Some(outer) = self.aggregates.take() else {
+                let message = format!("{}() is an aggregate. Use it directly inside 'summarize'.", name.name);
+                return self.fail(name.span, DiagnosticCode::TypeMismatch, message);
+            };
+            let (aggregate, ty) = self.aggregate_call(name, args, span)?;
+            let id = self.new_column(1);
+            let mut outer = outer;
+            outer.push((id, aggregate));
+            self.aggregates = Some(outer);
+            return Ok(Expr::new(ExprKind::Column(id), ty));
+        }
+        let (kind, ty) = match name.name.as_str() {
+            "now" => {
+                let [] = self.arguments(name, args, span)?;
+                (ExprKind::Now, DateTime)
+            }
+            "ago" => {
+                let [age] = self.arguments(name, args, span)?;
+                if age.ty != Timespan {
+                    return self
+                        .mismatch(span, format!("ago() needs a timespan such as 1h, but this is a {}.", age.ty));
+                }
+                let negative = Expr::new(ExprKind::Negate(boxed(age)), Timespan);
+                let now = Expr::new(ExprKind::Now, DateTime);
+                (ExprKind::AddTime { time: boxed(now), span: boxed(negative) }, DateTime)
+            }
+            "bin" => {
+                let [value, size] = self.arguments(name, args, span)?;
+                let positive = match size.kind {
+                    ExprKind::Literal(Literal::Long(v) | Literal::Timespan(v)) => v > 0,
+                    ExprKind::Literal(Literal::Real(v)) => v > 0.0,
+                    _ => false,
+                };
+                let (value, size) = unify(value, size);
+                if !matches!((value.ty, size.ty), (Long, Long) | (Real, Real) | (DateTime, Timespan)) {
+                    return self
+                        .mismatch(span, format!("bin() does not work on a {} with a {} size.", value.ty, size.ty));
+                }
+                if !positive {
+                    return self.fail(
+                        args[1].span,
+                        DiagnosticCode::InvalidValue,
+                        "The bin size must be a positive literal, such as 10 or 1h.",
+                    );
+                }
+                let ty = value.ty;
+                (ExprKind::Bin { value: boxed(value), size: boxed(size) }, ty)
+            }
+            "not" => {
+                let [e] = self.arguments(name, args, span)?;
+                if e.ty != Bool {
+                    return self.mismatch(span, format!("not() needs a condition, but this is a {}.", e.ty));
+                }
+                (ExprKind::Not(boxed(e)), Bool)
+            }
+            "isnull" | "isnotnull" | "isempty" | "isnotempty" => {
+                let [e] = self.arguments(name, args, span)?;
+                let test = if name.name.ends_with("empty") && e.ty == Text {
+                    ExprKind::IsEmpty(boxed(e))
+                } else {
+                    ExprKind::IsNull(boxed(e))
+                };
+                if name.name.starts_with("isnot") {
+                    (ExprKind::Not(boxed(Expr::new(test, Bool))), Bool)
+                } else {
+                    (test, Bool)
+                }
+            }
+            "iff" | "iif" => {
+                let [condition, then, otherwise] = self.arguments(name, args, span)?;
+                if condition.ty != Bool {
+                    return self
+                        .mismatch(args[0].span, format!("Expected a condition, but this is a {}.", condition.ty));
+                }
+                let (then, otherwise) = unify(then, otherwise);
+                if then.ty != otherwise.ty {
+                    let message = format!(
+                        "Both results must have the same type, but these are {} and {}.",
+                        then.ty, otherwise.ty
+                    );
+                    return self.mismatch(span, message);
+                }
+                let ty = then.ty;
+                (ExprKind::If { condition: boxed(condition), then: boxed(then), otherwise: boxed(otherwise) }, ty)
+            }
+            "coalesce" | "strcat" => {
+                let is_strcat = name.name == "strcat";
+                let mut items = args.iter().map(|a| self.expr(a)).collect::<Bind<Vec<_>>>()?;
+                if items.len() < if is_strcat { 1 } else { 2 } {
+                    return self.fail(span, DiagnosticCode::Syntax, format!("{}() needs more arguments.", name.name));
+                }
+                if items.iter().all(|e| e.ty.is_numeric()) && items.iter().any(|e| e.ty == Real) {
+                    items = items.into_iter().map(to_real).collect();
+                }
+                let ty = if is_strcat { Text } else { items[0].ty };
+                if let Some(i) = items.iter().position(|e| e.ty != ty) {
+                    let message = format!("Expected a {ty}, but this is a {}.", items[i].ty);
+                    return self.mismatch(args[i].span, message);
+                }
+                (if is_strcat { ExprKind::Concat(items) } else { ExprKind::Coalesce(items) }, ty)
+            }
+            "strlen" => {
+                let [e] = self.arguments(name, args, span)?;
+                if e.ty != Text {
+                    return self.mismatch(span, format!("strlen() needs a string, but this is a {}.", e.ty));
+                }
+                (ExprKind::TextLength(boxed(e)), Long)
+            }
+            other => {
+                if let Some(reason) = catalog::unsupported_function(other) {
+                    let message = format!("The function '{other}' is not supported.{reason}");
+                    return self.fail(name.span, DiagnosticCode::Unsupported, message);
+                }
+                let known = catalog::FUNCTIONS.iter().chain(catalog::AGGREGATES).map(|f| f.name);
+                let hint = catalog::did_you_mean(other, known);
+                return self.fail(
+                    name.span,
+                    DiagnosticCode::UnknownFunction,
+                    format!("Unknown function '{other}'.{hint}"),
+                );
+            }
+        };
+        Ok(Expr::new(kind, ty))
+    }
+
+    fn aggregate_call(&mut self, name: &ast::Ident, args: &[ast::Expr], span: Span) -> Bind<(Aggregate, ScalarType)> {
+        use ScalarType::{Bool, DateTime, Long, Real, Timespan};
+        if name.name == "count" {
+            let [] = self.arguments(name, args, span)?;
+            return Ok((Aggregate::Count, Long));
+        }
+        let [arg] = self.arguments(name, args, span)?;
+        self.charge(span, &arg)?;
+        let ty = arg.ty;
+        let accepted: &[ScalarType] = match name.name.as_str() {
+            "countif" => &[Bool],
+            "sum" | "avg" => &[Long, Real],
+            "min" | "max" => &[Long, Real, DateTime, Timespan],
+            _ => &[ty],
+        };
+        if !accepted.contains(&ty) {
+            return self.mismatch(span, format!("{}() does not work on a {ty}.", name.name));
+        }
+        Ok(match name.name.as_str() {
+            "countif" => (Aggregate::CountIf(arg), Long),
+            "sum" => (Aggregate::Sum(arg), ty),
+            "avg" => (Aggregate::Avg(to_real(arg)), Real),
+            "min" => (Aggregate::Min(arg), ty),
+            "max" => (Aggregate::Max(arg), ty),
+            _ => (Aggregate::CountDistinct(arg), Long),
+        })
+    }
+}

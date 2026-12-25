@@ -1,0 +1,186 @@
+//! KayCue translates Kusto Query Language (KQL) into parameterized database queries.
+//!
+//! KayCue never connects to a database. The application describes its tables with a
+//! [`Schema`], decides what the current user may read with an [`AccessPolicy`], and runs the
+//! [`CompiledQuery`] that KayCue returns.
+//!
+//! ```
+//! use kaycue_core::{AccessPolicy, Dialect, RowFilter, ScalarType, Schema, Table, Translator, Value};
+//!
+//! let schema = Schema::new([Table::new("Events")
+//!     .source(["public", "events"])
+//!     .column("tenant_id", ScalarType::Long)
+//!     .column("level", ScalarType::String)])?;
+//! let policy = AccessPolicy::new()
+//!     .allow_rows("Events", RowFilter::equals("tenant_id", 42))
+//!     .hide_column("Events", "tenant_id");
+//!
+//! let translator = Translator::new(&schema, &policy)?;
+//! let query = translator.compile("Events | where level == 'error' | count", Dialect::Postgres).unwrap();
+//! assert_eq!(query.params, [Value::Long(42), Value::String("error".into())]);
+//! # Ok::<(), kaycue_core::ConfigError>(())
+//! ```
+//!
+//! # What the application must do
+//!
+//! - Run [`Dialect::session_setup`] on each connection. Datetimes are in UTC.
+//! - Set a query timeout, because a valid query can still be slow.
+//! - Declare columns with a type that fits, as listed below.
+//! - Treat the row filters as one layer of protection. A user who can write arbitrary
+//!   expressions may learn something about hidden rows from query timing, or from errors such
+//!   as an overflow. If users are hostile, also use the database's own row-level security.
+//!
+//! | Type | Postgres | MySQL |
+//! |---|---|---|
+//! | `Bool` | `boolean` | `TINYINT(1)`, `BIT(1)` |
+//! | `Long` | `smallint`, `integer`, `bigint` | signed integer types |
+//! | `Real` | any numeric type, converted to 64-bit floating point | the same |
+//! | `String` | `text`, `varchar`, `char`, with a deterministic collation | any text type |
+//! | `DateTime` | `timestamptz`, or `timestamp` and `date` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC |
+//!
+//! # Differences from Kusto
+//!
+//! - A null string stays null, although Kusto has no null strings. Text operators such as
+//!   `contains` treat it as an empty string.
+//! - Dividing by zero gives null.
+//! - An integer that overflows 64 bits makes the database report an error.
+//! - `dcount()` is exact, and not an estimate.
+//! - Datetimes and timespans have microsecond precision, and not 100 nanoseconds.
+//!
+//! # Platform independence
+//!
+//! The output depends only on the arguments. The crate has no dependencies or unsafe code, and
+//! it does not use the clock, the locale, the file system, or the network. Limits are fixed
+//! numbers and never depend on available memory or stack size.
+
+mod assist;
+mod ast;
+mod binder;
+mod catalog;
+mod datetime;
+mod diagnostic;
+mod lexer;
+mod parser;
+mod plan;
+mod schema;
+mod sql;
+mod types;
+
+pub use assist::{CompletionItem, CompletionKind, Completions, Hover};
+pub use diagnostic::{Diagnostic, DiagnosticCode, Span};
+pub use schema::{AccessPolicy, ConfigError, RowFilter, Schema, Table};
+pub use sql::Dialect;
+pub use types::{ScalarType, Value};
+
+/// The longest query text that KayCue accepts, in bytes.
+pub const MAX_QUERY_BYTES: usize = 64 * 1024;
+
+/// A column of the result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultColumn {
+    /// The column's name.
+    pub name: String,
+    /// The column's type. MySQL returns `Bool` columns as 0 or 1.
+    pub ty: ScalarType,
+}
+
+/// A query that is ready for the application to run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompiledQuery {
+    /// The query text. It contains no values from the user's query, only placeholders.
+    pub sql: String,
+    /// The values to bind, in placeholder order.
+    pub params: Vec<Value>,
+    /// The result columns, in order.
+    pub columns: Vec<ResultColumn>,
+}
+
+/// Translates and analyzes the queries of one user.
+///
+/// It only borrows the schema and policy, so creating one per request is cheap.
+#[derive(Debug, Clone, Copy)]
+pub struct Translator<'a> {
+    schema: &'a Schema,
+    policy: &'a AccessPolicy,
+    max_rows: Option<u32>,
+}
+
+impl<'a> Translator<'a> {
+    /// Checks the policy against the schema. A rule that names an unknown table or column is
+    /// an error, so that a typo cannot leave data exposed.
+    pub fn new(schema: &'a Schema, policy: &'a AccessPolicy) -> Result<Self, ConfigError> {
+        binder::check_policy(schema, policy)?;
+        Ok(Translator { schema, policy, max_rows: None })
+    }
+
+    /// Limits how many rows any query can return.
+    pub fn max_rows(mut self, rows: u32) -> Self {
+        self.max_rows = Some(rows);
+        self
+    }
+
+    /// Translates a query. If it has errors, returns all that were found.
+    ///
+    /// Whether a query is valid never depends on the dialect.
+    pub fn compile(&self, query: &str, dialect: Dialect) -> Result<CompiledQuery, Vec<Diagnostic>> {
+        let plan = self.plan(query)?;
+        let (sql, params) = sql::generate(&plan, dialect);
+        let columns = plan.output.into_iter().map(|c| ResultColumn { name: c.name, ty: c.ty }).collect();
+        Ok(CompiledQuery { sql, params, columns })
+    }
+
+    /// Returns the errors in a query without translating it.
+    pub fn check(&self, query: &str) -> Vec<Diagnostic> {
+        self.plan(query).err().unwrap_or_default()
+    }
+
+    /// Suggests what can be typed at a byte offset, even if the query is incomplete.
+    pub fn complete(&self, query: &str, offset: usize) -> Completions {
+        if query.len() > MAX_QUERY_BYTES {
+            return Completions { replace: Span::new(offset, offset), items: Vec::new() };
+        }
+        assist::complete(query, offset, self.schema, self.policy)
+    }
+
+    /// Describes the word at a byte offset.
+    pub fn hover(&self, query: &str, offset: usize) -> Option<Hover> {
+        if query.len() > MAX_QUERY_BYTES {
+            return None;
+        }
+        assist::hover(query, offset, self.schema, self.policy)
+    }
+
+    fn plan(&self, query: &str) -> Result<plan::Plan, Vec<Diagnostic>> {
+        let whole = Span::new(0, query.len());
+        if query.len() > MAX_QUERY_BYTES {
+            return Err(vec![Diagnostic::new(DiagnosticCode::LimitExceeded, whole, "This query is too long.")]);
+        }
+        let (ast, mut diagnostics) = parser::parse(query);
+        let bound = binder::bind(&ast, self.schema, self.policy, self.max_rows.map(i64::from))
+            // `new` already checked the policy, so this cannot happen.
+            .map_err(|e| vec![Diagnostic::new(DiagnosticCode::InvalidValue, whole, e.to_string())])?;
+        diagnostics.extend(bound.diagnostics);
+        diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
+        match bound.plan {
+            Some(plan) if diagnostics.is_empty() => Ok(plan),
+            _ => Err(diagnostics),
+        }
+    }
+}
+
+/// Converts a byte offset into an offset in UTF-16 units, for Java and JavaScript.
+pub fn utf16_offset(text: &str, byte_offset: usize) -> usize {
+    text.char_indices().take_while(|(i, _)| *i < byte_offset).map(|(_, c)| c.len_utf16()).sum()
+}
+
+/// Converts an offset in UTF-16 units into a byte offset.
+pub fn byte_offset(text: &str, utf16_offset: usize) -> usize {
+    let mut units = 0;
+    for (i, c) in text.char_indices() {
+        if units >= utf16_offset {
+            return i;
+        }
+        units += c.len_utf16();
+    }
+    text.len()
+}
