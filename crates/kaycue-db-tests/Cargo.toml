@@ -4,6 +4,8 @@ description = "Runs generated queries on real databases"
 publish = false
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dev-dependencies]
 kaycue-core = { path = "../kaycue-core" }

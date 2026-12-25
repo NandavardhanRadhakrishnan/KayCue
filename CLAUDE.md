@@ -51,6 +51,8 @@ The Node.js wrapper calls `crates/kaycue-wasm`, which exchanges JSON with the co
 
 To change behavior, add a query to `tests/queries.kql`, which feeds the exact-output, database, and conformance tests, and add its expected rows to `crates/kaycue-db-tests/tests/databases.rs`.
 
+KayCue is licensed under Apache 2.0. `packages/node/scripts/licenses.js` writes the licenses of the Rust libraries that are compiled into the package, and the build fails if one is not available under MIT. Before you add such a library, check that its license allows this. Tools that are used only for tests do not matter here.
+
 ## Confirmed requirements
 
 1. KayCue is a library that applications written in any language can use.

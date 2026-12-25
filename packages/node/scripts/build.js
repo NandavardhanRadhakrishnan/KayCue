@@ -1,7 +1,8 @@
-// Compiles the Rust core to WebAssembly and copies it into the package.
+// Compiles the Rust core to WebAssembly and copies it into the package, with the license files.
 import { execFileSync } from "node:child_process";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { thirdPartyLicenses } from "./licenses.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const target = "wasm32-unknown-unknown";
@@ -20,3 +21,9 @@ try {
   process.exit(1);
 }
 copyFileSync(`${root}target/${target}/release/kaycue_wasm.wasm`, fileURLToPath(new URL("../src/kaycue.wasm", import.meta.url)));
+
+const inPackage = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
+for (const name of ["LICENSE", "NOTICE"]) {
+  copyFileSync(`${root}${name}`, inPackage(name));
+}
+writeFileSync(inPackage("THIRD_PARTY_LICENSES.txt"), thirdPartyLicenses(root, target));
