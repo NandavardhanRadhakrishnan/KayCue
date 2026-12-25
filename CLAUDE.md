@@ -8,7 +8,7 @@ KayCue lets any application, in any language, give its users a way to query its 
 
 ## Status
 
-The core works for Postgres, MySQL, and SQLite. `packages/node` is a sample wrapper for Node.js. It is not published to npm.
+The core works for Postgres, MySQL, and SQLite. `packages/` contains wrappers for .NET, Go, Java, Node.js, PHP, Python, and Ruby. None of them is published.
 
 ## Commands
 
@@ -36,6 +36,8 @@ npm test                        # unit tests, shared cases, and type checks
 npm run test:db
 npm run example                 # web page with a KQL editor, on SQLite in memory
 ```
+
+The other wrappers read the files that `cargo xtask dist` writes to `dist/`, so run it first. Each package's README lists its test commands, and `.github/workflows/ci.yml` runs all of them.
 
 CI runs on pull requests and on `main`. macOS and ARM run only on `main`, so check them after a merge.
 
@@ -78,9 +80,9 @@ KayCue is licensed under Apache 2.0. `cargo xtask dist` collects the licenses of
 16. There is one core for every language. A language wrapper contains no KQL or SQL logic.
 17. The core is written in Rust, on the condition that it behaves the same on every platform. Therefore, it must not use the clock, the locale, `HashMap` iteration order, Unicode tables from the standard library, or limits that depend on the platform. CI runs the same exact-output test on each platform.
 
-## Open decision
+## WebAssembly speed
 
-Wrappers use WebAssembly, because one file works on every platform. The project owner has some doubt about it, because it is newer than the traditional C interface. The plan is to build a small Java prototype and measure its speed before building the full Java wrapper. If it is too slow, the same three functions can be compiled as a C library, without changing the core or the messages.
+Wrappers use WebAssembly, because one file works on every platform. The project owner had some doubt about it, because it is newer than the traditional C interface. A Java prototype was measured before the Java wrapper was built: after warm-up, a typical `compile` call takes about 0.5 ms with Chicory's build-time compiler, and about 10 ms with its interpreter. If WebAssembly ever becomes a problem, the same three functions can be compiled as a C library, without changing the core or the messages.
 
 ## What the requirements imply for the design
 

@@ -189,7 +189,8 @@ class UnitTest {
         where.put("name", "é😀");
         assertEquals(List.of(3.0, false, "é😀"), params(Access.where(where)));
         // The core accepts only floating-point values for a real column.
-        rejected(() -> params(Access.where("v", 3)));
+        assertEquals(List.of(3.0), params(Access.where("v", 3)));
+        rejected(() -> params(Access.where("v", (1L << 53) + 1)));
         assertEquals(List.of(), params(Access.whereIn("tenant", List.of())));
         String none = kaycue.forUser(Map.of("Events", Access.whereIn("tenant", List.of()))).compile("Events", Dialect.MYSQL).sql();
         assertTrue(none.contains("1 = 0"), none);

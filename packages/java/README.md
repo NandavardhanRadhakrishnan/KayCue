@@ -110,7 +110,7 @@ Each table needs an `Access` rule, which starts with one of these:
 
 `and` and `andIn` add more conditions, and every condition must match. These methods change the rule, so create a new `Access` for each user.
 
-A value can be a `Boolean`, a `String`, any integer type up to `BigInteger`, a `Double`, or a `Float`. For a `real` column, use a `Double` or a `Float`, such as `3.0` and not `3`.
+A value can be a `Boolean`, a `String`, any integer type up to `BigInteger`, a `Double`, or a `Float`. A `real` column accepts integers too.
 
 A mistake such as an unknown column or a null value throws a `KayCueConfigException`. KayCue never ignores the rule. Log this exception, and do not show it to users.
 
