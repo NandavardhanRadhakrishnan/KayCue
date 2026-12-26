@@ -15,7 +15,7 @@ KayCue never connects to a database. The application runs the queries that it ge
 | PHP | [`packages/php`](packages/php/README.md) |
 | Python | [`packages/python`](packages/python/README.md) |
 | Ruby | [`packages/ruby`](packages/ruby/README.md) |
-| Rust | `crates/kaycue-core` |
+| Rust | [`crates/kaycue-core`](crates/kaycue-core/README.md) |
 
 Each README explains how to install and use the package. To add a language, read the [wrapper protocol](crates/kaycue-wasm/PROTOCOL.md).
 

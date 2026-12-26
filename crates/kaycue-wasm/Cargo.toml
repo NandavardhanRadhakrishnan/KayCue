@@ -11,7 +11,7 @@ repository.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-kaycue-core = { path = "../kaycue-core" }
+kaycue = { path = "../kaycue-core" }
 serde = { version = "1", features = ["derive"] }
 # Without `float_roundtrip`, the last digit of a filter value can change.
 serde_json = { version = "1", features = ["float_roundtrip"] }

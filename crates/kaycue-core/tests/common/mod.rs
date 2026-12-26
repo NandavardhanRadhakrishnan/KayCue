@@ -1,4 +1,4 @@
-use kaycue_core::{AccessPolicy, RowFilter, ScalarType, Schema, Table};
+use kaycue::{AccessPolicy, RowFilter, ScalarType, Schema, Table};
 
 pub fn schema() -> Schema {
     Schema::new([

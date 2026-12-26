@@ -1,6 +1,11 @@
 [package]
-name = "kaycue-core"
-description = "Translates KQL queries into database queries"
+name = "kaycue"
+description = "Translates Kusto Query Language (KQL) into parameterized SQL, with row filters that users cannot remove"
+readme = "README.md"
+keywords = ["kql", "kusto", "sql", "query", "autocomplete"]
+categories = ["database", "parser-implementations"]
+# The licenses must be in the package, so this directory has copies of them.
+include = ["/src", "/README.md", "/LICENSE", "/NOTICE"]
 version.workspace = true
 edition.workspace = true
 license.workspace = true

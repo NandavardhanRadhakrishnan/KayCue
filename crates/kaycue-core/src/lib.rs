@@ -5,7 +5,7 @@
 //! [`CompiledQuery`] that KayCue returns.
 //!
 //! ```
-//! use kaycue_core::{AccessPolicy, Dialect, RowFilter, ScalarType, Schema, Table, Translator, Value};
+//! use kaycue::{AccessPolicy, Dialect, RowFilter, ScalarType, Schema, Table, Translator, Value};
 //!
 //! let schema = Schema::new([Table::new("Events")
 //!     .source(["public", "events"])
@@ -18,7 +18,7 @@
 //! let translator = Translator::new(&schema, &policy)?;
 //! let query = translator.compile("Events | where level == 'error' | count", Dialect::Postgres).unwrap();
 //! assert_eq!(query.params, [Value::Long(42), Value::String("error".into())]);
-//! # Ok::<(), kaycue_core::ConfigError>(())
+//! # Ok::<(), kaycue::ConfigError>(())
 //! ```
 //!
 //! # What the application must do

@@ -48,6 +48,18 @@
      | `MAVEN_GPG_KEY` | The whole content of `private-key.asc` |
      | `MAVEN_GPG_PASSPHRASE` | The passphrase of the key |
 
+6. **crates.io:** It also needs a first version before it trusts a workflow. Sign in to <https://crates.io> with GitHub, verify your email address, and create an API token with the scope `publish-new`. In a clean checkout of `main`, run:
+
+   ```bash
+   cargo login
+   ```
+
+   ```bash
+   cargo publish --locked -p kaycue
+   ```
+
+   Then delete the token, and run `cargo logout`. In the settings of the crate, add a trusted publisher with the same values as above.
+
 ## Release
 
 1. For a new version, change the version in `Cargo.toml`, in every package, and in the install instructions for Java. The workflow stops if the versions differ. Then merge the change.

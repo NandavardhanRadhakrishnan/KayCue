@@ -2,7 +2,7 @@
 
 mod common;
 
-use kaycue_core::*;
+use kaycue::*;
 
 fn with<T>(f: impl FnOnce(Translator<'_>) -> T) -> T {
     let (schema, policy) = (common::schema(), common::policy());

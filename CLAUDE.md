@@ -14,7 +14,7 @@ The core works for Postgres, MySQL, and SQLite. `packages/` contains wrappers fo
 
 ```bash
 cargo test                                    # core and protocol tests, which need no database
-cargo test -p kaycue-core --test api hover    # only the tests in api.rs whose name contains "hover"
+cargo test -p kaycue --test api hover         # only the tests in api.rs whose name contains "hover"
 UPDATE_GOLDEN=1 cargo test --test golden      # accept new SQL output, then review the diff of golden.txt
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
@@ -43,7 +43,7 @@ CI runs on pull requests and on `main`. macOS and ARM run only on `main`, so che
 
 ## Architecture
 
-A query passes through these stages in `crates/kaycue-core/src`: `lexer` → `parser` → `ast` → `binder` → `plan` → `sql`.
+`crates/kaycue-core` contains the core, which Rust applications use directly as the crate `kaycue`. A query passes through these stages in its `src`: `lexer` → `parser` → `ast` → `binder` → `plan` → `sql`.
 
 - `binder.rs` is the only stage that sees the schema and the access policy. It resolves names, checks types, and adds the mandatory row filter as the first step of the plan.
 - `plan.rs` is the boundary between KQL and the databases. Each node's comment defines its exact meaning, including for nulls, and every backend must reproduce it. Backends cannot reject a plan. A feature that some database cannot run must be rejected in the parser or binder, so that validity never depends on the database.
