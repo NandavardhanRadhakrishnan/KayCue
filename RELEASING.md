@@ -27,7 +27,7 @@ The Java and PHP packages are not part of this workflow yet. Maven Central needs
 ## Release
 
 1. For a new version, change the version in `Cargo.toml` and in every package, and merge the change.
-2. Wait until CI has passed on `main`. The workflow refuses to publish otherwise. If a macOS job was cancelled because no machine was free, run it again.
+2. Wait until CI has passed on `main`. The workflow refuses to publish otherwise. It makes one exception: GitHub sometimes cancels a macOS job because no machine is free. The workflow then shows a warning and continues, so run the cancelled job again later.
 3. Open **Actions → Release → Run workflow**, choose what to publish, and approve the job when GitHub asks.
 
 A published version cannot be replaced, and its number cannot be used again. Therefore, publish to one registry first and check the result.

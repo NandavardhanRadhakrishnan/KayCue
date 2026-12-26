@@ -34,8 +34,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
-          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
-          if [ "$runs" = 0 ]; then echo "::error::CI has not passed for this commit on main."; exit 1; fi
+          .github/release-check/ci-passed.sh
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo xtask dist
       - uses: actions/setup-python@v5
