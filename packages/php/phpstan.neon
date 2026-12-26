@@ -1,5 +1,7 @@
 parameters:
     level: max
+    # The oldest supported version, so that the result does not depend on the installed version.
+    phpVersion: 80200
     paths:
         - src
         - bin/kaycue-install

@@ -13,13 +13,14 @@ require __DIR__ . '/../src/Internal/Wasmtime.php';
 
 try {
     $platform = Installer::platform();
+    /** @var list<string> $argv */
     $archive = $argv[1] ?? null;
-    if ($argc > 2 || ($archive !== null && str_starts_with($archive, '-'))) {
+    if (count($argv) > 2 || ($archive !== null && str_starts_with($archive, '-'))) {
         echo "Usage: kaycue-install [file]\n\n",
             "Downloads the Wasmtime library over HTTPS, checks its SHA-256, and installs it for KayCue.\n",
             "To install without a connection, download this file on another computer, and give its path:\n",
             Installer::url($platform), "\n";
-        exit($argc === 2 && in_array($archive, ['-h', '--help'], true) ? 0 : 2);
+        exit(count($argv) === 2 && in_array($archive, ['-h', '--help'], true) ? 0 : 2);
     }
     $target = Wasmtime::defaultPath();
     if ($archive === null && is_file($target)) {
