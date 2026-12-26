@@ -258,7 +258,7 @@ class UnitTest {
     void startsANewInstanceAfterAFailure() throws Exception {
         assertNotNull(instance());
         Object before = instance();
-        // Chicory stops when the thread is interrupted, which can leave the core in the middle of a call.
+        // Endive stops when the thread is interrupted, which can leave the core in the middle of a call.
         Thread.currentThread().interrupt();
         try {
             assertThrows(RuntimeException.class, () -> user.check("Events | where nope == 1"));

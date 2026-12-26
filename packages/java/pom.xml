@@ -22,7 +22,7 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <!-- The files that `cargo xtask dist` builds. -->
     <kaycue.dist>${project.basedir}/../../dist</kaycue.dist>
-    <chicory.version>1.7.5</chicory.version>
+    <endive.version>1.3.1</endive.version>
     <!-- The `databases` profile changes these, so that `mvn test` needs no database server. -->
     <test.groups/>
     <test.excludedGroups>databases</test.excludedGroups>
@@ -31,9 +31,9 @@
   <dependencies>
     <!-- Runs WebAssembly in pure Java. -->
     <dependency>
-      <groupId>com.dylibso.chicory</groupId>
+      <groupId>run.endive</groupId>
       <artifactId>runtime</artifactId>
-      <version>${chicory.version}</version>
+      <version>${endive.version}</version>
     </dependency>
     <dependency>
       <groupId>com.google.code.gson</groupId>
@@ -70,7 +70,7 @@
   <build>
     <resources>
       <resource>
-        <directory>${project.build.directory}/generated-resources/chicory-compiler</directory>
+        <directory>${project.build.directory}/generated-resources/endive-compiler</directory>
       </resource>
       <resource>
         <directory>${kaycue.dist}</directory>
@@ -121,9 +121,9 @@
       </plugin>
       <!-- Translates kaycue.wasm into Java classes. This is much faster than interpreting it. -->
       <plugin>
-        <groupId>com.dylibso.chicory</groupId>
-        <artifactId>chicory-compiler-maven-plugin</artifactId>
-        <version>${chicory.version}</version>
+        <groupId>run.endive</groupId>
+        <artifactId>endive-compiler-maven-plugin</artifactId>
+        <version>${endive.version}</version>
         <executions>
           <execution>
             <id>core</id>
