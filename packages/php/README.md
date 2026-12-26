@@ -6,30 +6,15 @@ It is a wrapper around the Rust core, which is compiled to WebAssembly. PHP cann
 
 ## Install
 
-You need a 64-bit version of PHP 8.2 or later with the `ffi` extension. The package is not on Packagist. Build it from this repository, which also needs [Rust](https://rustup.rs) and the `zip` extension.
+You need a 64-bit version of PHP 8.2 or later with the `ffi` extension. Add the package to your application, and then install the Wasmtime library:
 
-1. Build the package in the `packages/php` directory:
+```bash
+composer require kaycue/kaycue
+```
 
-   ```bash
-   rustup target add wasm32-unknown-unknown
-   cargo xtask dist
-   composer package
-   ```
-
-   This creates `build/kaycue-0.1.0.zip`. People who install that file do not need Rust.
-
-2. Put the file in a directory of its own, and add that directory to your application:
-
-   ```bash
-   composer config repositories.kaycue artifact /path/to/directory
-   composer require kaycue/kaycue
-   ```
-
-3. Install the Wasmtime library:
-
-   ```bash
-   vendor/bin/kaycue-install
-   ```
+```bash
+vendor/bin/kaycue-install
+```
 
 The last command downloads Wasmtime 48.0.12 from its GitHub releases over HTTPS, and checks the SHA-256 of the file. It supports Linux with glibc 2.28 or later, Linux with musl, macOS, and Windows, on x86-64 and ARM64. It needs the `curl` extension and the programs `tar` and `xz`. Only Linux with glibc on x86-64 is tested.
 
@@ -43,6 +28,27 @@ Composer deletes the library when it updates this package. To install it again a
 ```
 
 If the server has no internet access, `vendor/bin/kaycue-install --help` shows which file to download on another computer. If the library is already on the server, give its full path to KayCue: `new KayCue($tables, library: '/usr/local/lib/libwasmtime.so')`. Its major version must be 48. KayCue cannot check this, and another version can crash PHP.
+
+Use a released version. The branches of the repository, such as `dev-main`, do not contain the built files.
+
+### Build from the repository
+
+The build needs [Rust](https://rustup.rs) and the `zip` extension.
+
+1. Build the package in the `packages/php` directory:
+
+   ```bash
+   rustup target add wasm32-unknown-unknown
+   cargo xtask dist
+   composer package
+   ```
+
+2. Put `build/kaycue-0.1.0.zip` in a directory of its own, and add that directory to your application:
+
+   ```bash
+   composer config repositories.kaycue artifact /path/to/directory
+   composer require kaycue/kaycue
+   ```
 
 ## Use
 
@@ -103,7 +109,7 @@ Also set a query timeout, because a valid query can still be slow: `SET statemen
 
 ### Run the query
 
-Each driver has its own traps. [`examples/database.php`](examples/database.php) contains a short function for each one, which you can copy.
+Each driver has its own traps. [`examples/database.php`](https://github.com/ndavrs/KayCue/blob/main/packages/php/examples/database.php) contains a short function for each one, which you can copy.
 
 | Driver | Function | What to know |
 |---|---|---|
@@ -180,7 +186,7 @@ In a query that is not valid UTF-8, KayCue replaces each invalid byte with the c
 
 ## Run the example
 
-[`query.php`](examples/query.php) runs a few queries in the terminal. It uses SQLite in memory, so it needs no database server. Run these commands in `packages/php`, after `cargo xtask dist`:
+[`query.php`](https://github.com/ndavrs/KayCue/blob/main/packages/php/examples/query.php) runs a few queries in the terminal. It uses SQLite in memory, so it needs no database server. Run these commands in `packages/php`, after `cargo xtask dist`:
 
 ```bash
 composer install
@@ -205,7 +211,7 @@ KAYCUE_POSTGRES_URL=postgres://user:pass@127.0.0.1/db KAYCUE_MYSQL_URL=mysql://u
 
 ## Supported KQL
 
-See the [main README](../../README.md#supported-kql). KayCue reports an error for anything else.
+See the [main README](https://github.com/ndavrs/KayCue/blob/main/README.md#supported-kql). KayCue reports an error for anything else.
 
 ## License
 

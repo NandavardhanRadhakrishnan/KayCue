@@ -8,7 +8,7 @@ KayCue lets any application, in any language, give its users a way to query its 
 
 ## Status
 
-The core works for Postgres, MySQL, and SQLite. `packages/` contains wrappers for .NET, Go, Java, Node.js, PHP, Python, and Ruby. `.github/workflows/release.yml` publishes them, except Java and PHP. `RELEASING.md` explains how.
+The core works for Postgres, MySQL, and SQLite. `packages/` contains wrappers for .NET, Go, Java, Node.js, PHP, Python, and Ruby. `.github/workflows/release.yml` publishes them, and `RELEASING.md` explains how. The `composer.json` in the root exists only because Packagist looks for it there.
 
 ## Commands
 

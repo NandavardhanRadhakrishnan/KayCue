@@ -1,0 +1,13 @@
+{
+    "name": "kaycue/kaycue",
+    "description": "Lets an application's users query its database in Kusto Query Language (KQL)",
+    "type": "library",
+    "license": "Apache-2.0",
+    "require": {
+        "php-64bit": ">=8.2",
+        "ext-ffi": "*"
+    },
+    "autoload": {
+        "psr-4": { "KayCue\\": "packages/php/src/" }
+    }
+}
