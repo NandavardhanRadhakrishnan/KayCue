@@ -219,7 +219,8 @@ impl State {
     }
 }
 
-/// JavaScript has one number type, so the column decides what a number means. For an unknown
+/// JavaScript has one number type, so the column decides what a number means. A `bigInt` also works
+/// for a `real` column, because languages with integers send every whole number that way. For an unknown
 /// column, any value will do, because the core reports the column.
 fn core_value(value: WireValue, ty: Option<ScalarType>) -> Option<Value> {
     // The largest integer that a JavaScript number always represents exactly.
@@ -227,7 +228,14 @@ fn core_value(value: WireValue, ty: Option<ScalarType>) -> Option<Value> {
     Some(match value {
         WireValue::Bool(v) => Value::Bool(v),
         WireValue::String(v) => Value::String(v),
-        WireValue::BigInt(v) => Value::Long(v.parse().ok()?),
+        WireValue::BigInt(v) => {
+            let v: i64 = v.parse().ok()?;
+            match ty {
+                Some(ScalarType::Real) if v.unsigned_abs() <= MAX_SAFE as u64 => Value::Real(v as f64),
+                Some(ScalarType::Real) => return None,
+                _ => Value::Long(v),
+            }
+        }
         WireValue::Number(v) if ty == Some(ScalarType::Real) => Value::Real(v),
         WireValue::Number(v) if v.fract() == 0.0 && v.abs() <= MAX_SAFE => Value::Long(v as i64),
         WireValue::Number(_) => return None,
@@ -302,10 +310,24 @@ fn span(query: &str, span: Span) -> Json {
     json!({ "start": utf16_offset(query, span.start), "end": utf16_offset(query, span.end) })
 }
 
+/// A query can have an error at every character, so this must not read the whole query for each one.
 fn diagnostics(query: &str, found: &[Diagnostic]) -> Vec<Json> {
+    // The last position in bytes and in UTF-16 units. Most errors are in order, so the next
+    // position is usually a short distance after it.
+    let mut last = (0, 0);
+    let mut offset = |byte: usize| {
+        if byte < last.0 {
+            last = (0, 0);
+        }
+        last = (byte, last.1 + utf16_offset(&query[last.0..], byte - last.0));
+        last.1
+    };
     found
         .iter()
-        .map(|d| json!({ "code": d.code.as_str(), "message": d.message, "span": span(query, d.span) }))
+        .map(|d| {
+            let span = json!({ "start": offset(d.span.start), "end": offset(d.span.end) });
+            json!({ "code": d.code.as_str(), "message": d.message, "span": span })
+        })
         .collect()
 }
 
@@ -389,5 +411,37 @@ mod tests {
             assert!(compile(access, r#","maxRows":null"#).is_err(), "{access}");
         }
         assert!(handle(&mut State::default(), b"").is_err());
+    }
+
+    #[test]
+    fn many_errors_keep_correct_positions() {
+        let query = "é😀$ ".repeat(8_000);
+        let errors = kaycue_core::Translator::new(&Schema::default(), &AccessPolicy::new()).unwrap().check(&query);
+        assert!(errors.len() > 8_000);
+        for (found, error) in diagnostics(&query, &errors).iter().zip(&errors).step_by(501) {
+            assert_eq!(found["span"], span(&query, error.span));
+        }
+    }
+
+    /// A filter that compares with a slightly different number would match the wrong rows.
+    #[test]
+    fn filter_values_for_real_columns_are_exact() {
+        let mut state = State::default();
+        let schema = r#"{"method":"setSchema","tables":[{"name":"T","source":["T"],"columns":[["a","real"]]}]}"#;
+        handle(&mut state, schema.as_bytes()).unwrap();
+        let mut param = |value: &str| {
+            let request = format!(
+                r#"{{"method":"compile","query":"T","dialect":"postgres","maxRows":null,"access":[
+                    {{"table":"T","rows":{{"where":[{{"column":"a","test":{{"equals":{value}}}}}]}},"hide":[]}}]}}"#
+            );
+            handle(&mut state, request.as_bytes()).map(|response| response["params"][0].to_string())
+        };
+        for number in ["-943.3050469559873", "908.1265762951815", "0.1", "1e+300"] {
+            assert_eq!(param(&format!(r#"{{"number":{number}}}"#)).unwrap(), number);
+        }
+        // Languages with an integer type send whole numbers as `bigInt`.
+        assert_eq!(param(r#"{"bigInt":"3"}"#).unwrap(), "3.0");
+        assert_eq!(param(r#"{"bigInt":"-9007199254740991"}"#).unwrap(), "-9007199254740991.0");
+        assert!(param(r#"{"bigInt":"9007199254740993"}"#).is_err(), "a real cannot hold this integer");
     }
 }

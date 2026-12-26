@@ -8,7 +8,7 @@ default-members = ["crates/kaycue-core", "crates/kaycue-wasm"]
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/NandavardhanRadhakrishnan/KayCue"
+repository = "https://github.com/ndavrs/KayCue"
 
 # Debug and release builds must behave the same way on overflow.
 [profile.release]

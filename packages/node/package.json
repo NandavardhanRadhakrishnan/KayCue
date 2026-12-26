@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NandavardhanRadhakrishnan/KayCue.git",
+    "url": "git+https://github.com/ndavrs/KayCue.git",
     "directory": "packages/node"
   },
   "type": "module",

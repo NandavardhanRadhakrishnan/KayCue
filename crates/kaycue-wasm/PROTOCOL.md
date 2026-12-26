@@ -51,7 +51,7 @@ Any request can also return `{"configError": "..."}`. This means that the applic
 - **`access`** is a list of `{"table", "rows", "hide"}`:
   - `rows` is `"all"`, or `{"where": [...]}` with at least one condition. Every condition must match.
   - A condition is `{"column": "tenant_id", "test": {"equals": value}}`, or uses `{"in": [value, ...]}`. An empty `in` list matches no rows.
-  - A value is `{"bool": true}`, `{"string": "a"}`, `{"number": 1.5}`, or `{"bigInt": "42"}`. Use `bigInt` for integers if the language has an integer type.
+  - A value is `{"bool": true}`, `{"string": "a"}`, `{"number": 1.5}`, or `{"bigInt": "42"}`. Use `bigInt` for integers if the language has an integer type. The core converts it for a `real` column, and rejects an integer that a `real` cannot hold exactly.
   - `hide` is a list of column names, which can be empty.
 - **`maxRows`** is a whole number, or null for no limit.
 - **`dialect`** is `postgres`, `mysql`, or `sqlite`.

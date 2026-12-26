@@ -1,0 +1,8 @@
+# Copied from dist/ by `rake copy`.
+/lib/kaycue/kaycue.wasm
+/LICENSE
+/NOTICE
+/THIRD_PARTY_LICENSES.txt
+*.gem
+/.bundle
+/vendor

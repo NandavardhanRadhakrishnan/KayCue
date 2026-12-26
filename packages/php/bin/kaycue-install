@@ -1,0 +1,35 @@
+#!/usr/bin/env php
+<?php
+
+// Installs the Wasmtime library that KayCue needs.
+
+declare(strict_types=1);
+
+use KayCue\Internal\Installer;
+use KayCue\Internal\Wasmtime;
+
+require __DIR__ . '/../src/Internal/Installer.php';
+require __DIR__ . '/../src/Internal/Wasmtime.php';
+
+try {
+    $platform = Installer::platform();
+    /** @var list<string> $argv */
+    $archive = $argv[1] ?? null;
+    if (count($argv) > 2 || ($archive !== null && str_starts_with($archive, '-'))) {
+        echo "Usage: kaycue-install [file]\n\n",
+            "Downloads the Wasmtime library over HTTPS, checks its SHA-256, and installs it for KayCue.\n",
+            "To install without a connection, download this file on another computer, and give its path:\n",
+            Installer::url($platform), "\n";
+        exit(count($argv) === 2 && in_array($archive, ['-h', '--help'], true) ? 0 : 2);
+    }
+    $target = Wasmtime::defaultPath();
+    if ($archive === null && is_file($target)) {
+        echo "{$target} is already installed.\n";
+        exit(0);
+    }
+    Installer::install($platform, $archive, $target);
+    echo "Installed {$target}\n";
+} catch (RuntimeException $error) {
+    fwrite(STDERR, "kaycue-install: {$error->getMessage()}\n");
+    exit(1);
+}
