@@ -80,6 +80,18 @@ For Postgres and MySQL, run `kaycue.SessionSetup(dialect)` each time you open a 
 
 Also set a query timeout, because a valid query can still be slow. For Npgsql and MySqlConnector, set `CommandTimeout`. For Microsoft.Data.Sqlite, `CommandTimeout` does not stop a slow query, so the example calls `sqlite3_interrupt`.
 
+### Windows
+
+If the WebAssembly code inside KayCue ever crashes, KayCue throws an exception, and the next call works again. On Windows, .NET 9 and later turn on a protection called CET, which stops your whole application instead. No KQL query is known to cause such a crash. If your application must keep running even then, add this to its project file:
+
+```xml
+<PropertyGroup>
+  <CETCompat>false</CETCompat>
+</PropertyGroup>
+```
+
+CET makes some attacks on native code harder, and this setting turns it off for the whole application. Therefore, change it only if you need to. Microsoft describes it under [CET supported by default](https://learn.microsoft.com/dotnet/core/compatibility/interop/9.0/cet-support).
+
 ### Decide what users can read
 
 A user can query only the tables that you list in `ForUser`. Every other table, and every column in `hide`, looks as if it does not exist.
