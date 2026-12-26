@@ -5,7 +5,7 @@
 
 use std::time::UNIX_EPOCH;
 
-use kaycue_core::{AccessPolicy, CompiledQuery, Dialect, RowFilter, ScalarType, Schema, Table, Translator, Value};
+use kaycue::{AccessPolicy, CompiledQuery, Dialect, RowFilter, ScalarType, Schema, Table, Translator, Value};
 use mysql::prelude::Queryable;
 
 const TABLE: &str = "kaycue_test_events";

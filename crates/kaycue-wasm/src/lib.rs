@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 
-use kaycue_core::{
+use kaycue::{
     byte_offset, utf16_offset, AccessPolicy, CompletionKind, Diagnostic, Dialect, RowFilter, ScalarType, Schema, Span,
     Table, Translator, Value,
 };
@@ -416,7 +416,7 @@ mod tests {
     #[test]
     fn many_errors_keep_correct_positions() {
         let query = "é😀$ ".repeat(8_000);
-        let errors = kaycue_core::Translator::new(&Schema::default(), &AccessPolicy::new()).unwrap().check(&query);
+        let errors = kaycue::Translator::new(&Schema::default(), &AccessPolicy::new()).unwrap().check(&query);
         assert!(errors.len() > 8_000);
         for (found, error) in diagnostics(&query, &errors).iter().zip(&errors).step_by(501) {
             assert_eq!(found["span"], span(&query, error.span));

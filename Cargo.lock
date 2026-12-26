@@ -548,14 +548,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "kaycue-core"
+name = "kaycue"
 version = "0.1.0"
 
 [[package]]
 name = "kaycue-db-tests"
 version = "0.1.0"
 dependencies = [
- "kaycue-core",
+ "kaycue",
  "mysql",
  "postgres",
  "rusqlite",
@@ -565,7 +565,7 @@ dependencies = [
 name = "kaycue-wasm"
 version = "0.1.0"
 dependencies = [
- "kaycue-core",
+ "kaycue",
  "serde",
  "serde_json",
 ]

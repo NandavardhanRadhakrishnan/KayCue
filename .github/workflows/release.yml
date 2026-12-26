@@ -6,7 +6,7 @@ on:
       publish:
         description: What to publish
         type: choice
-        options: [nothing, all, pypi, rubygems, nuget, npm, go, php, maven]
+        options: [nothing, all, pypi, rubygems, nuget, npm, go, php, maven, crates]
         default: nothing
   # A change to this file only builds and tests the packages.
   pull_request:
@@ -85,6 +85,12 @@ jobs:
       - name: Build the Java package
         run: mvn -B -Prelease -Dgpg.skip install && mkdir -p ../../out/maven && cp target/*.jar ../../out/maven
         working-directory: packages/java
+      - name: Build the Rust crate
+        run: |
+          cmp LICENSE crates/kaycue-core/LICENSE
+          cmp NOTICE crates/kaycue-core/NOTICE
+          cargo package --locked -p kaycue
+          mkdir -p out/crates && cp target/package/kaycue-*.crate out/crates
       # Each package must work without the repository.
       - name: Install and use each package
         run: |
@@ -94,6 +100,9 @@ jobs:
           python -m venv venv && venv/bin/pip install "$GITHUB_WORKSPACE"/out/pypi/*.whl && venv/bin/python "$check/check.py"
           gem install "$GITHUB_WORKSPACE/out/rubygems/kaycue.gem" && ruby "$check/check.rb"
           mvn -B -q -f "$check/java" -Dkaycue.version="$version" compile org.codehaus.mojo:exec-maven-plugin:3.8.0:java
+          tar -xzf "$GITHUB_WORKSPACE"/out/crates/*.crate
+          cargo init --name check --vcs none rust && cp "$check/check.rs" rust/src/main.rs
+          (cd rust && cargo add --path "../kaycue-$version" && cargo run)
           npm init --yes >/dev/null && npm install "$GITHUB_WORKSPACE"/out/npm/*.tgz && cp "$check/check.mjs" . && node check.mjs
           mkdir php && cp "$check/check.php" php/
           (
@@ -291,3 +300,22 @@ jobs:
           MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
         working-directory: packages/java
+
+  # crates.io accepts this only after the first version, which must be published by hand.
+  crates:
+    needs: build
+    if: inputs.publish == 'crates' || inputs.publish == 'all'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - run: cargo publish --locked -p kaycue
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

@@ -7,7 +7,7 @@ mod common;
 
 use std::fmt::Write;
 
-use kaycue_core::{Dialect, Translator};
+use kaycue::{Dialect, Translator};
 
 #[test]
 fn output_matches_golden_file() {

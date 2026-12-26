@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dev-dependencies]
-kaycue-core = { path = "../kaycue-core" }
+kaycue = { path = "../kaycue-core" }
 mysql = { version = "26", default-features = false, features = ["minimal-rust"] }
 postgres = "0.19"
 rusqlite = { version = "0.37", features = ["bundled"] }
