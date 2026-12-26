@@ -6,7 +6,23 @@ It is a small wrapper around the Rust core. The core is compiled to WebAssembly,
 
 ## Install
 
-You need Java 17 or later. The package is not published, so build it from this repository. The build also needs [Maven](https://maven.apache.org) and [Rust](https://rustup.rs).
+You need Java 17 or later. Add this to your application's `pom.xml`:
+
+```xml
+<dependency>
+  <groupId>io.github.ndavrs</groupId>
+  <artifactId>kaycue</artifactId>
+  <version>0.1.0</version>
+</dependency>
+```
+
+With Gradle, use `implementation("io.github.ndavrs:kaycue:0.1.0")`.
+
+The package uses two libraries: [Endive](https://github.com/bytecodealliance/endive), which runs WebAssembly in Java, and [Gson](https://github.com/google/gson), which reads and writes JSON.
+
+### Build from the repository
+
+The build needs [Maven](https://maven.apache.org) and [Rust](https://rustup.rs).
 
 1. Add the WebAssembly target to Rust:
 
@@ -25,18 +41,6 @@ You need Java 17 or later. The package is not published, so build it from this r
    ```bash
    mvn install
    ```
-
-4. Add it to your application's `pom.xml`:
-
-   ```xml
-   <dependency>
-     <groupId>io.github.ndavrs</groupId>
-     <artifactId>kaycue</artifactId>
-     <version>0.1.0</version>
-   </dependency>
-   ```
-
-Applications that use the built package do not need Rust. The package uses two libraries: [Endive](https://github.com/bytecodealliance/endive), which runs WebAssembly in Java, and [Gson](https://github.com/google/gson), which reads and writes JSON.
 
 ## Use
 
@@ -96,7 +100,7 @@ For MySQL Connector/J, also set these connection properties:
 
 Set a query timeout too, because a valid query can still be slow. `setQueryTimeout` works with the Postgres and MySQL drivers. The SQLite driver does not stop a running query with it. Call `statement.cancel()` from another thread instead.
 
-[`Database.java`](src/test/java/example/Database.java) shows the setup for all three drivers.
+[`Database.java`](https://github.com/ndavrs/KayCue/blob/main/packages/java/src/test/java/example/Database.java) shows the setup for all three drivers.
 
 ### Decide what users can read
 
@@ -126,7 +130,7 @@ Treat these rules as one layer of protection. A user may learn something about h
 | `STRING` | `text`, `varchar`, `char` | any text type | `TEXT` |
 | `DATETIME` | `timestamptz`, or `timestamp` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 dates |
 
-SQLite has no datetime type. The [Node.js README](../node/README.md#choose-column-types) describes the text that KayCue reads as a datetime, and which comparisons cannot use an index.
+SQLite has no datetime type. The [Node.js README](https://github.com/ndavrs/KayCue/blob/main/packages/node/README.md#choose-column-types) describes the text that KayCue reads as a datetime, and which comparisons cannot use an index.
 
 ### Read the results
 
@@ -159,7 +163,7 @@ If a query has errors, `compile` throws a `KqlException`. Its `diagnostics()` me
 
 Run these commands in `packages/java`, after `cargo xtask dist`.
 
-[`Query.java`](src/test/java/example/Query.java) is a short, complete example. It uses SQLite in memory:
+[`Query.java`](https://github.com/ndavrs/KayCue/blob/main/packages/java/src/test/java/example/Query.java) is a short, complete example. It uses SQLite in memory:
 
 ```bash
 mvn -q test-compile exec:java
@@ -181,7 +185,7 @@ KAYCUE_POSTGRES_URL=postgres://user:pass@127.0.0.1/db KAYCUE_MYSQL_URL=mysql://u
 
 ## Supported KQL
 
-See the [main README](../../README.md#supported-kql). KayCue reports an error for anything else.
+See the [main README](https://github.com/ndavrs/KayCue/blob/main/README.md#supported-kql). KayCue reports an error for anything else.
 
 ## License
 

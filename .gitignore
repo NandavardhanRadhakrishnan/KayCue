@@ -6,3 +6,4 @@ node_modules
 /packages/node/NOTICE
 /packages/node/THIRD_PARTY_LICENSES.txt
 /dist
+/.github/release-check/java/target

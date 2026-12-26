@@ -7,13 +7,22 @@
   <version>0.1.0</version>
   <name>KayCue</name>
   <description>Lets an application's users query its database in Kusto Query Language (KQL)</description>
+  <url>https://github.com/ndavrs/KayCue</url>
   <licenses>
     <license>
       <name>Apache-2.0</name>
       <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
     </license>
   </licenses>
+  <developers>
+    <developer>
+      <id>ndavrs</id>
+      <name>ndavrs</name>
+      <url>https://github.com/ndavrs</url>
+    </developer>
+  </developers>
   <scm>
+    <connection>scm:git:https://github.com/ndavrs/KayCue.git</connection>
     <url>https://github.com/ndavrs/KayCue</url>
   </scm>
 
@@ -195,6 +204,74 @@
         <test.groups>databases</test.groups>
         <test.excludedGroups/>
       </properties>
+    </profile>
+    <!-- Creates and uploads everything that Maven Central requires. RELEASING.md explains how to use it. -->
+    <profile>
+      <id>release</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-source-plugin</artifactId>
+            <version>3.3.1</version>
+            <executions>
+              <execution>
+                <id>sources</id>
+                <goals>
+                  <goal>jar-no-fork</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <version>3.12.0</version>
+            <configuration>
+              <!-- The compiler plugin of Endive creates these classes. -->
+              <excludePackageNames>kaycue.internal</excludePackageNames>
+              <doclint>all,-missing</doclint>
+            </configuration>
+            <executions>
+              <execution>
+                <id>javadoc</id>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.8</version>
+            <configuration>
+              <!-- Reads the key from MAVEN_GPG_KEY and MAVEN_GPG_PASSPHRASE, and does not need GnuPG. -->
+              <signer>bc</signer>
+            </configuration>
+            <executions>
+              <execution>
+                <id>sign</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>0.12.0</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>true</autoPublish>
+              <waitUntil>published</waitUntil>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
     </profile>
   </profiles>
 </project>

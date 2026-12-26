@@ -17,7 +17,7 @@ KayCue never connects to a database. The application runs the queries that it ge
 | Ruby | [`packages/ruby`](packages/ruby/README.md) |
 | Rust | `crates/kaycue-core` |
 
-Each README explains how to install and use the package. The Java and PHP packages are not published yet, so they must be built from this repository. To add a language, read the [wrapper protocol](crates/kaycue-wasm/PROTOCOL.md).
+Each README explains how to install and use the package. To add a language, read the [wrapper protocol](crates/kaycue-wasm/PROTOCOL.md).
 
 For a Rust example, the supported column types, and what the application must do, see the documentation at the top of `crates/kaycue-core/src/lib.rs`.
 
