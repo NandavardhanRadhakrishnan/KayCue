@@ -75,7 +75,9 @@ jobs:
           gem install "$GITHUB_WORKSPACE/out/rubygems/kaycue.gem" && ruby "$check/check.rb"
           npm init --yes >/dev/null && npm install "$GITHUB_WORKSPACE"/out/npm/*.tgz && cp "$check/check.mjs" . && node check.mjs
           dotnet new console --output app && cp "$check/Program.cs" app/ && cd app
-          dotnet add package KayCue --source "$GITHUB_WORKSPACE/out/nuget" --source https://api.nuget.org/v3/index.json
+          dotnet new nugetconfig
+          dotnet nuget add source "$GITHUB_WORKSPACE/out/nuget" --name local --configfile nuget.config
+          dotnet add package KayCue
           dotnet run
       - run: sha256sum out/*/*
       - uses: actions/upload-artifact@v4
