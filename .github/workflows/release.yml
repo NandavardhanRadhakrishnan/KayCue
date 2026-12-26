@@ -1,0 +1,205 @@
+# Builds the packages, and publishes one of them at a time. RELEASING.md explains how to use it.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: What to publish
+        type: choice
+        options: [nothing, pypi, rubygems, nuget, npm, go]
+        default: nothing
+  # A change to this file only builds and tests the packages.
+  pull_request:
+    paths: [.github/workflows/release.yml]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require main, and a successful CI run for this commit
+        if: github.event_name == 'workflow_dispatch' && inputs.publish != 'nothing'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          if [ "$runs" = 0 ]; then echo "::error::CI has not passed for this commit on main."; exit 1; fi
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo xtask dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - name: Build the Python package
+        run: |
+          python scripts/copy_dist.py
+          python -m pip install build
+          python -m build --outdir "$GITHUB_WORKSPACE/out/pypi"
+        working-directory: packages/python
+      - name: Build the Ruby gem
+        run: rake copy && mkdir -p ../../out/rubygems && gem build kaycue.gemspec --output ../../out/rubygems/kaycue.gem
+        working-directory: packages/ruby
+      - name: Build the .NET package
+        run: dotnet pack src/KayCue --output ../../out/nuget
+        working-directory: packages/dotnet
+      # The normal build would compile the core again.
+      - name: Build the npm package
+        run: node scripts/copy-dist.js && mkdir -p ../../out/npm && npm pack --ignore-scripts --pack-destination ../../out/npm
+        working-directory: packages/node
+      # Each package must work without the repository.
+      - name: Install and use each package
+        run: |
+          check="$GITHUB_WORKSPACE/.github/release-check"
+          cd "$(mktemp -d)"
+          python -m venv venv && venv/bin/pip install "$GITHUB_WORKSPACE"/out/pypi/*.whl && venv/bin/python "$check/check.py"
+          gem install "$GITHUB_WORKSPACE/out/rubygems/kaycue.gem" && ruby "$check/check.rb"
+          npm init --yes >/dev/null && npm install "$GITHUB_WORKSPACE"/out/npm/*.tgz && cp "$check/check.mjs" . && node check.mjs
+          dotnet new console --output app && cp "$check/Program.cs" app/ && cd app
+          dotnet new nugetconfig
+          dotnet nuget add source "$GITHUB_WORKSPACE/out/nuget" --name local --configfile nuget.config
+          dotnet add package KayCue
+          dotnet run
+      - run: sha256sum out/*/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: out
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+
+  # Each job below waits for an approval, because the `release` environment requires one. The
+  # registries accept only this workflow and this environment, so there are no passwords here.
+  pypi:
+    needs: build
+    if: inputs.publish == 'pypi'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: out
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: out/pypi
+
+  rubygems:
+    needs: build
+    if: inputs.publish == 'rubygems'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: out
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+        with:
+          # RubyGems needs this only for the first version of the gem.
+          owner: ${{ vars.RUBYGEMS_OWNER_ID }}
+      - run: gem push out/rubygems/kaycue.gem
+
+  nuget:
+    needs: build
+    if: inputs.publish == 'nuget'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: out
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: login
+        with:
+          user: ndavrs
+      - run: dotnet nuget push "out/nuget/*.nupkg" --api-key "$KEY" --source https://api.nuget.org/v3/index.json
+        env:
+          KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+
+  # npm accepts this only after the first version, which must be published by hand.
+  npm:
+    needs: build
+    if: inputs.publish == 'npm'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: out
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm publish ./out/npm/*.tgz
+
+  # Go downloads modules from Git, so the tag must contain the files that Git normally ignores.
+  go:
+    needs: build
+    if: inputs.publish == 'go'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/go/go.mod
+          cache: false
+      - name: Tag a commit that contains the built files
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' ../../Cargo.toml | head -1)
+          tag="packages/go/v${version:?}"
+          go generate
+          go test ./...
+          git add --force kaycue.wasm LICENSE NOTICE THIRD_PARTY_LICENSES.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --message "Release the Go module v$version"
+          git tag "$tag"
+          git push origin "refs/tags/$tag"
+        working-directory: packages/go

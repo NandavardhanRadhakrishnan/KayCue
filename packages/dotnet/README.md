@@ -8,7 +8,13 @@ It is a wrapper around the Rust core. The core is compiled to WebAssembly, and t
 
 You need .NET 10 or later. The Wasmtime package supports Windows, macOS, and Linux with glibc, each on x64 and ARM64. It has no files for Alpine Linux, which uses musl, or for 32-bit systems.
 
-The package is not on NuGet yet, so build it from this repository. The build also needs [Rust](https://rustup.rs).
+```bash
+dotnet add package KayCue
+```
+
+### Build from the repository
+
+The build needs [Rust](https://rustup.rs).
 
 1. Add the WebAssembly target to Rust:
 
@@ -68,7 +74,7 @@ CompiledQuery query = user.Compile("Events | where level == 'error' | take 10", 
 
 ### Run the query
 
-[`Database.cs`](examples/Query/Database.cs) shows how to run a query with each driver. You can copy the method that you need. The database tests use the same file.
+[`Database.cs`](https://github.com/ndavrs/KayCue/blob/main/packages/dotnet/examples/Query/Database.cs) shows how to run a query with each driver. You can copy the method that you need. The database tests use the same file.
 
 - **Npgsql:** Add one `NpgsqlParameter` without a name for each value.
 - **MySqlConnector:** Add one `MySqlParameter` without a name for each value, and call `PrepareAsync` before you run the command. Otherwise, the driver inserts the values into the SQL text.
@@ -179,7 +185,7 @@ KAYCUE_POSTGRES_URL=postgres://user:pass@127.0.0.1/db KAYCUE_MYSQL_URL=mysql://u
 
 ## Supported KQL
 
-See the [main README](../../README.md#supported-kql). KayCue reports an error for anything else.
+See the [main README](https://github.com/ndavrs/KayCue/blob/main/README.md#supported-kql). KayCue reports an error for anything else.
 
 ## License
 

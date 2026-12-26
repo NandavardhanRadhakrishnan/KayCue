@@ -2,11 +2,19 @@
 
 This package lets your application's users query your Postgres, MySQL, or SQLite database in Kusto Query Language (KQL). It translates KQL into parameterized SQL, and your application runs that SQL with its own database driver.
 
-It is a sample wrapper around the Rust core. The core is compiled to WebAssembly, so the same package works on every operating system that Node.js supports.
+It is a wrapper around the Rust core. The core is compiled to WebAssembly, so the same package works on every operating system that Node.js supports.
 
 ## Install
 
-You need Node.js 20 or later. The package is not on npm yet, so build it from this repository. The build also needs [Rust](https://rustup.rs).
+You need Node.js 20 or later.
+
+```bash
+npm install kaycue
+```
+
+### Build from the repository
+
+The build needs [Rust](https://rustup.rs).
 
 1. Add the WebAssembly target to Rust:
 
@@ -55,7 +63,7 @@ const { rows } = await pool.query(sql, params);
 
 ### Set up the connection
 
-For Postgres and MySQL, run `kaycue.sessionSetup(dialect)` on every new connection. It sets the time zone to UTC, and without it some date results are wrong. SQLite does not need this. Also set a query timeout, because a valid query can still be slow. [`examples/database.js`](examples/database.js) shows the setup for `pg`, `mysql2`, and the SQLite module that is built into Node.js 22.13 and later. That module cannot stop a slow query, and it blocks Node.js while a query runs.
+For Postgres and MySQL, run `kaycue.sessionSetup(dialect)` on every new connection. It sets the time zone to UTC, and without it some date results are wrong. SQLite does not need this. Also set a query timeout, because a valid query can still be slow. [`examples/database.js`](https://github.com/ndavrs/KayCue/blob/main/packages/node/examples/database.js) shows the setup for `pg`, `mysql2`, and the SQLite module that is built into Node.js 22.13 and later. That module cannot stop a slow query, and it blocks Node.js while a query runs.
 
 With `mysql2`, use `execute` and not `query`, so that the values are bound and never inserted into the SQL text. Also set `timezone: "Z"`, because `mysql2` otherwise reads datetimes in the server's local time zone.
 
@@ -137,11 +145,11 @@ The playground is a web page with a query editor. It shows suggestions while you
 npm run example
 ```
 
-Then open <http://localhost:3000>. [`server.js`](examples/playground/server.js) shows how a backend uses KayCue, and [`index.html`](examples/playground/index.html) shows how an editor uses the suggestions. The page lets you choose a tenant to show the effect of the access rules. A real application must take the tenant from the login session.
+Then open <http://localhost:3000>. [`server.js`](https://github.com/ndavrs/KayCue/blob/main/packages/node/examples/playground/server.js) shows how a backend uses KayCue, and [`index.html`](https://github.com/ndavrs/KayCue/blob/main/packages/node/examples/playground/index.html) shows how an editor uses the suggestions. The page lets you choose a tenant to show the effect of the access rules. A real application must take the tenant from the login session.
 
 ### Script
 
-This runs a few queries in the terminal. [`query.js`](examples/query.js) is the shortest complete example.
+This runs a few queries in the terminal. [`query.js`](https://github.com/ndavrs/KayCue/blob/main/packages/node/examples/query.js) is the shortest complete example.
 
 ```bash
 npm run example:script
@@ -170,7 +178,7 @@ DATABASE_URL=sqlite:data.db npm run example
 
 ## Supported KQL
 
-See the [main README](../../README.md#supported-kql). KayCue reports an error for anything else.
+See the [main README](https://github.com/ndavrs/KayCue/blob/main/README.md#supported-kql). KayCue reports an error for anything else.
 
 ## License
 
