@@ -36,7 +36,7 @@ You need Java 17 or later. The package is not published, so build it from this r
    </dependency>
    ```
 
-Applications that use the built package do not need Rust. The package uses two libraries: [Chicory](https://github.com/dylibso/chicory), which runs WebAssembly in Java, and [Gson](https://github.com/google/gson), which reads and writes JSON.
+Applications that use the built package do not need Rust. The package uses two libraries: [Endive](https://github.com/bytecodealliance/endive), which runs WebAssembly in Java, and [Gson](https://github.com/google/gson), which reads and writes JSON.
 
 ## Use
 
@@ -185,6 +185,6 @@ See the [main README](../../README.md#supported-kql). KayCue reports an error fo
 
 ## License
 
-KayCue is available under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). The package also contains compiled code from a few other open-source projects. Their licenses are in `META-INF/THIRD_PARTY_LICENSES.txt` inside the package. The compiled classes in `kaycue.internal` include a small part of Chicory, which is also available under the Apache License 2.0, as is Gson.
+KayCue is available under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). The package also contains compiled code from a few other open-source projects. Their licenses are in `META-INF/THIRD_PARTY_LICENSES.txt` inside the package. The compiled classes in `kaycue.internal` include a small part of Endive, which is also available under the Apache License 2.0, as is Gson.
 
 KayCue is an independent project. It is not affiliated with, endorsed by, or sponsored by Microsoft. It uses the names "Kusto Query Language" and "KQL" only to describe the query language that it accepts. Microsoft and Azure are trademarks of the Microsoft group of companies.

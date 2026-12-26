@@ -1,7 +1,7 @@
 package kaycue;
 
-import com.dylibso.chicory.runtime.Instance;
-import com.dylibso.chicory.runtime.Memory;
+import run.endive.runtime.Instance;
+import run.endive.runtime.Memory;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
@@ -143,7 +143,7 @@ public final class KayCue {
         return JsonParser.parseString(new String(response, StandardCharsets.UTF_8)).getAsJsonObject();
     }
 
-    /** Reads an unsigned 32-bit integer. It fails for 2 GB or more, which is more memory than Chicory supports. */
+    /** Reads an unsigned 32-bit integer. It fails for 2 GB or more, which is more memory than Endive supports. */
     private static int unsigned(long value) {
         return Math.toIntExact(value & 0xFFFF_FFFFL);
     }

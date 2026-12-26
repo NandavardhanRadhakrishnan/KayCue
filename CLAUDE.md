@@ -82,7 +82,7 @@ KayCue is licensed under Apache 2.0. `cargo xtask dist` collects the licenses of
 
 ## WebAssembly speed
 
-Wrappers use WebAssembly, because one file works on every platform. The project owner had some doubt about it, because it is newer than the traditional C interface. A Java prototype was measured before the Java wrapper was built: after warm-up, a typical `compile` call takes about 0.5 ms with Chicory's build-time compiler, and about 10 ms with its interpreter. If WebAssembly ever becomes a problem, the same three functions can be compiled as a C library, without changing the core or the messages.
+Wrappers use WebAssembly, because one file works on every platform. The project owner had some doubt about it, because it is newer than the traditional C interface. A Java prototype was measured before the Java wrapper was built: after warm-up, a typical `compile` call takes about 0.5 ms with the build-time compiler of Chicory, and about 10 ms with its interpreter. The Java wrapper now uses Endive, the maintained successor of Chicory, which is equally fast. If WebAssembly ever becomes a problem, the same three functions can be compiled as a C library, without changing the core or the messages.
 
 ## What the requirements imply for the design
 
