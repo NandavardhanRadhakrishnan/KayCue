@@ -13,8 +13,6 @@ license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt"]
 # Wasmtime releases a major version every month, so an upper limit would soon block updates.
 dependencies = ["wasmtime>=36"]
 classifiers = [
-  # Prevents an accidental upload to PyPI, which rejects this classifier.
-  "Private :: Do Not Upload",
   "Programming Language :: Python :: 3",
   "Typing :: Typed",
 ]

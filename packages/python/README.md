@@ -6,7 +6,15 @@ It is a wrapper around the Rust core, which is compiled to WebAssembly. The pack
 
 ## Install
 
-You need Python 3.10 or later. The package is not on PyPI, so build it from this repository. The build also needs [Rust](https://rustup.rs).
+You need Python 3.10 or later.
+
+```bash
+python -m pip install kaycue
+```
+
+### Build from the repository
+
+The build needs [Rust](https://rustup.rs).
 
 1. Add the WebAssembly target to Rust:
 
@@ -65,7 +73,7 @@ The package has type hints, so a type checker such as mypy finds many mistakes i
 
 For Postgres and MySQL, run `kaycue.session_setup(dialect)` on every new connection. It sets the time zone to UTC, and without it some date results are wrong. SQLite does not need this. Also set a query timeout, because a valid query can still be slow.
 
-[`examples/database.py`](examples/database.py) shows the complete setup for each driver below. Always pass `query.params` to the driver, and never put the values into the SQL text yourself.
+[`examples/database.py`](https://github.com/ndavrs/KayCue/blob/main/packages/python/examples/database.py) shows the complete setup for each driver below. Always pass `query.params` to the driver, and never put the values into the SQL text yourself.
 
 | Driver | How to run a query |
 |---|---|

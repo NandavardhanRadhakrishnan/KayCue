@@ -8,7 +8,13 @@ It is a small wrapper around the Rust core. The core is compiled to WebAssembly,
 
 You need Ruby 3.3 or later. The `wasmtime` gem has precompiled versions for Linux (x86-64 and ARM), macOS (Intel and Apple silicon), and Windows (x86-64, and ARM with Ruby 3.4 or later). On other platforms, it needs Rust.
 
-The gem is not on RubyGems.org yet, so build it from this repository. The build also needs [Rust](https://rustup.rs).
+```bash
+gem install kaycue
+```
+
+### Build from the repository
+
+The build needs [Rust](https://rustup.rs).
 
 1. Add the WebAssembly target to Rust:
 
@@ -76,7 +82,7 @@ The `trilogy` gem cannot bind values, so do not use it with KayCue.
 
 ### Set up the connection
 
-For Postgres and MySQL, run `SCHEMA.session_setup(dialect)` on every new connection. It sets the time zone to UTC, and without it some date results are wrong. SQLite does not need this. Also set a query timeout, because a valid query can still be slow. [`examples/database.rb`](examples/database.rb) shows the setup for each driver:
+For Postgres and MySQL, run `SCHEMA.session_setup(dialect)` on every new connection. It sets the time zone to UTC, and without it some date results are wrong. SQLite does not need this. Also set a query timeout, because a valid query can still be slow. [`examples/database.rb`](https://github.com/ndavrs/KayCue/blob/main/packages/ruby/examples/database.rb) shows the setup for each driver:
 
 - With `pg`, set `client_encoding` to `UTF8`, and use `PG::BasicTypeMapForResults`. Otherwise, every result is a `String`.
 - With `mysql2`, set `encoding` to `utf8mb4`, and both `database_timezone` and `application_timezone` to `:utc`. Otherwise, it reads datetimes in the server's local time zone.
@@ -176,7 +182,7 @@ rescue KayCue::KqlError => e
 
 ## Run the example
 
-[`query.rb`](examples/query.rb) is a short complete example. It uses SQLite in memory by default, so it needs no database server. Run these commands in `packages/ruby`. The second one needs the files that `cargo xtask dist` builds, and copies them into this package.
+[`query.rb`](https://github.com/ndavrs/KayCue/blob/main/packages/ruby/examples/query.rb) is a short complete example. It uses SQLite in memory by default, so it needs no database server. Run these commands in `packages/ruby`. The second one needs the files that `cargo xtask dist` builds, and copies them into this package.
 
 ```bash
 bundle install
@@ -206,7 +212,7 @@ KAYCUE_POSTGRES_URL=postgres://user:password@127.0.0.1/db KAYCUE_MYSQL_URL=mysql
 
 ## Supported KQL
 
-See the [main README](../../README.md#supported-kql). KayCue reports an error for anything else.
+See the [main README](https://github.com/ndavrs/KayCue/blob/main/README.md#supported-kql). KayCue reports an error for anything else.
 
 ## License
 

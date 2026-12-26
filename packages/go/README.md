@@ -6,7 +6,17 @@ It is a wrapper around the Rust core, which is compiled to WebAssembly. [wazero]
 
 ## Install
 
-You need Go 1.25 or later. The package is not published yet, and `go get` alone does not work, because the repository does not contain the built WebAssembly file. Build it from a checkout of this repository. The build also needs [Rust](https://rustup.rs).
+You need Go 1.25 or later.
+
+```bash
+go get github.com/ndavrs/KayCue/packages/go@latest
+```
+
+Use a released version. Branches such as `main` do not contain the built WebAssembly file, so `go get` with `@main` does not work.
+
+### Build from the repository
+
+The build needs [Rust](https://rustup.rs).
 
 1. Add the WebAssembly target to Rust:
 
